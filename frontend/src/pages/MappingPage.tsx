@@ -1,33 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import {
-  Compass,
-  Layers,
-  MapPin,
-  Maximize2,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { Compass, Database, Layers, MapPin, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { DataSourceBadge, SampleNoticeBanner } from '../components/SampleBadge';
 import { SAMPLE_MAPPED_UTILITIES, SAMPLE_TRANSECTS } from '../data/sampleData';
 import type {
-  InferenceResult,
+  DatasetScanMetadata,
   MappedUtilitySegment,
   PlatformSettings,
-  UploadedScan,
   UtilityCategory,
 } from '../types/gpr';
 import { formatDepth, UTILITY_CATEGORIES, UTILITY_CATEGORY_LIST } from '../utils/physics';
 
 interface MappingPageProps {
   settings: PlatformSettings;
-  activeScan: UploadedScan | null;
-  latestInference: InferenceResult | null;
+  datasetScans: DatasetScanMetadata[];
+  selectedScanId: string | null;
+  onSelectDatasetScan: (scanId: string) => void;
 }
 
 export const MappingPage: React.FC<MappingPageProps> = ({
   settings,
-  activeScan,
-  latestInference,
+  datasetScans,
+  selectedScanId,
+  onSelectDatasetScan,
 }) => {
   const [visibleCategories, setVisibleCategories] = useState<Record<UtilityCategory, boolean>>({
     power_cable: true,
@@ -46,45 +40,9 @@ export const MappingPage: React.FC<MappingPageProps> = ({
     SAMPLE_MAPPED_UTILITIES[0]
   );
 
-  // Convert live FastAPI YOLO detections into mapped markers/segments if available
-  const liveMappedSegments = useMemo<MappedUtilitySegment[]>(() => {
-    if (
-      !latestInference ||
-      latestInference.status !== 'completed' ||
-      latestInference.source !== 'fastapi_yolo'
-    ) {
-      return [];
-    }
-    return latestInference.detections.map((det, idx) => {
-      const yPos = 90 + ((idx + 1) / (latestInference.detections.length + 1)) * 360;
-      const xPos = 140 + (det.lateralPositionM / Math.max(1, activeScan?.scanLengthM ?? 12)) * 720;
-      return {
-        id: `live-map-${det.id}`,
-        label: `Live YOLO: ${det.label}`,
-        category: det.category,
-        depthM: det.estimatedDepthM,
-        diameterMm: 150,
-        material: 'Inferred from B-Scan',
-        corridorSide: `Scan ${activeScan?.name ?? 'Uploaded'} @ ${det.lateralPositionM}m`,
-        points: [
-          { x: Math.max(60, xPos - 140), y: yPos },
-          { x: Math.min(940, xPos + 140), y: yPos },
-        ],
-        source: 'fastapi_yolo',
-        confidence: det.confidence,
-        notes: `Live prediction from FastAPI YOLO at TWTT ${det.twoWayTravelTimeNs} ns.`,
-      };
-    });
-  }, [latestInference, activeScan]);
-
-  const allSegments = useMemo(
-    () => [...liveMappedSegments, ...SAMPLE_MAPPED_UTILITIES],
-    [liveMappedSegments]
-  );
-
   const visibleSegments = useMemo(
-    () => allSegments.filter((seg) => visibleCategories[seg.category]),
-    [allSegments, visibleCategories]
+    () => SAMPLE_MAPPED_UTILITIES.filter((seg) => visibleCategories[seg.category]),
+    [visibleCategories]
   );
 
   const toggleCategory = (cat: UtilityCategory) => {
@@ -93,29 +51,119 @@ export const MappingPage: React.FC<MappingPageProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 1. Real Restored Dataset Pipe Geometry Cross-Section */}
+      <div className="panel-surface rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-cyan-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                Restored `gpr_dataset` Pipe Burial Geometry (`metadata.csv`)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Actual gprMax cylinder depths (0.02 m – 0.11 m center depth, radius 0.01 m) across
+                the 10 simulated scans. No positions or measurements invented.
+              </p>
+            </div>
+          </div>
+          <DataSourceBadge source={datasetScans.length > 0 ? 'dataset' : 'awaiting'} />
+        </div>
+
+        {datasetScans.length > 0 ? (
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-navy-950 p-4">
+            <svg viewBox="0 0 920 210" className="h-48 w-full min-w-[640px]">
+              {/* Surface line at depth 0 */}
+              <line x1="50" y1="30" x2="890" y2="30" stroke="#22d3ee" strokeWidth="2" />
+              <text x="52" y="20" fill="#67e8f9" fontSize="11" fontFamily="monospace">
+                Ground Surface (0.00 m) — Half-space εᵣ = 6.0 (gprMax simulation domain)
+              </text>
+
+              {/* Depth grid lines */}
+              {[0.03, 0.06, 0.09, 0.12].map((d) => {
+                const y = 30 + (d / 0.13) * 155;
+                return (
+                  <g key={d}>
+                    <line
+                      x1="50"
+                      y1={y}
+                      x2="890"
+                      y2={y}
+                      stroke="rgba(148,163,184,0.18)"
+                      strokeDasharray="4 4"
+                    />
+                    <text x="6" y={y + 4} fill="#94a3b8" fontSize="10" fontFamily="monospace">
+                      {d.toFixed(2)}m
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* 10 Real Pipe Cross-Sections */}
+              {datasetScans.map((scan, idx) => {
+                const cx = 95 + idx * 84;
+                const cy = 30 + (scan.depth_center_m / 0.13) * 155;
+                const isSelected = selectedScanId === scan.scan_id;
+                return (
+                  <g
+                    key={scan.scan_id}
+                    className="cursor-pointer"
+                    onClick={() => onSelectDatasetScan(scan.scan_id)}
+                  >
+                    <line
+                      x1={cx}
+                      y1={30}
+                      x2={cx}
+                      y2={cy}
+                      stroke={isSelected ? '#22d3ee' : 'rgba(59,130,246,0.35)'}
+                      strokeDasharray="3 3"
+                    />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={isSelected ? 11 : 9}
+                      fill={isSelected ? '#06b6d4' : '#3b82f6'}
+                      fillOpacity={0.3}
+                      stroke={isSelected ? '#67e8f9' : '#60a5fa'}
+                      strokeWidth={isSelected ? 2.5 : 1.5}
+                    />
+                    <text
+                      x={cx}
+                      y={cy + 23}
+                      textAnchor="middle"
+                      fill={isSelected ? '#67e8f9' : '#cbd5e1'}
+                      fontSize="10"
+                      fontFamily="monospace"
+                    >
+                      #{idx + 1} ({scan.depth_center_m.toFixed(2)}m)
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        ) : (
+          <p className="mt-4 text-xs text-slate-400">
+            Connect FastAPI to plot the 10 verified pipe depths from `metadata.csv`.
+          </p>
+        )}
+      </div>
+
+      {/* 2. Illustrative City Corridor GIS Plan View (Clearly Marked Sample) */}
       <SampleNoticeBanner
-        title="Sample Underground Corridor Map — Clearly Identified Demonstration Data"
-        description={
-          liveMappedSegments.length > 0
-            ? 'Live YOLO detections from your uploaded scan are plotted alongside the sample corridor basemap. Sample corridors are explicitly badged SAMPLE DATA.'
-            : 'The utility corridors, transects, and depths shown below are synthetic sample survey data to demonstrate the GIS interface. Connect FastAPI + YOLO to map real field scans.'
-        }
+        title="Illustrative Indian City Utility Corridor Plan View — Sample GIS Layout Only"
+        description="The street corridor map below is a clearly labeled sample GIS layout demonstrating multi-utility strike-prevention visualization. The restored gpr_dataset contains controlled half-space simulations and does not include GPS coordinates."
       />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Interactive Map Canvas */}
         <div className="space-y-4 xl:col-span-8">
           <div className="panel-surface overflow-hidden rounded-xl">
-            {/* Map Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/15 bg-navy-900/80 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <Compass className="h-4 w-4 text-cyan-400" />
                 <span className="text-xs font-semibold text-white">
-                  Corridor Plan View (Sample Sector 4 Grid)
+                  Corridor GIS Layout (Sample Reference)
                 </span>
-                <DataSourceBadge
-                  source={liveMappedSegments.length > 0 ? 'fastapi_yolo' : 'sample'}
-                />
+                <DataSourceBadge source="sample" />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -176,9 +224,8 @@ export const MappingPage: React.FC<MappingPageProps> = ({
               </div>
             </div>
 
-            {/* Interactive SVG Map */}
             <div
-              className="relative h-[430px] cursor-grab overflow-hidden bg-navy-950 bg-grid-engineering active:cursor-grabbing"
+              className="relative h-[400px] cursor-grab overflow-hidden bg-navy-950 bg-grid-engineering active:cursor-grabbing"
               onMouseDown={(e) => setDragOrigin({ x: e.clientX - pan.x, y: e.clientY - pan.y })}
               onMouseMove={(e) => {
                 if (!dragOrigin) return;
@@ -195,7 +242,6 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   transformOrigin: 'center center',
                 }}
               >
-                {/* Roadway / Corridor Basemap */}
                 <rect
                   x="40"
                   y="90"
@@ -206,7 +252,6 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   stroke="rgba(56, 189, 248, 0.18)"
                   strokeWidth="1.5"
                 />
-                {/* Road centerline */}
                 <line
                   x1="40"
                   y1="260"
@@ -216,7 +261,6 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   strokeWidth="2"
                   strokeDasharray="14 10"
                 />
-                {/* Cross street */}
                 <rect
                   x="270"
                   y="20"
@@ -227,19 +271,17 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   strokeWidth="1"
                 />
 
-                {/* Sample Watermark inside map */}
                 <text
                   x="500"
                   y="52"
                   textAnchor="middle"
-                  fill="rgba(251, 191, 36, 0.55)"
+                  fill="rgba(251, 191, 36, 0.65)"
                   fontSize="12"
                   fontFamily="monospace"
                 >
-                  SAMPLE SUBSURFACE GIS CORRIDOR — DEMONSTRATION DATA ONLY
+                  SAMPLE SUBSURFACE GIS CORRIDOR — ILLUSTRATIVE REFERENCE ONLY
                 </text>
 
-                {/* Survey Transects */}
                 {showTransects &&
                   SAMPLE_TRANSECTS.map((tr) => (
                     <g key={tr.id}>
@@ -267,13 +309,11 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                     </g>
                   ))}
 
-                {/* Utility Segments */}
                 {visibleSegments.map((seg) => {
                   const meta = UTILITY_CATEGORIES[seg.category];
                   const pointsStr = seg.points.map((p) => `${p.x},${p.y}`).join(' ');
                   const isSelected = selectedSegment?.id === seg.id;
                   const midPoint = seg.points[Math.floor(seg.points.length / 2)];
-                  const isSample = seg.source === 'sample';
 
                   return (
                     <g
@@ -284,7 +324,6 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                         setSelectedSegment(seg);
                       }}
                     >
-                      {/* Glow under selected line */}
                       {isSelected && (
                         <polyline
                           points={pointsStr}
@@ -301,7 +340,7 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                         fill="none"
                         stroke={meta.colorHex}
                         strokeWidth={isSelected ? '5' : '3.5'}
-                        strokeDasharray={isSample ? '10 5' : undefined}
+                        strokeDasharray="10 5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -336,8 +375,7 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                             fontSize="10.5"
                             fontFamily="monospace"
                           >
-                            {meta.shortName} · {formatDepth(seg.depthM, settings.depthUnit)}
-                            {isSample ? ' [S]' : ''}
+                            {meta.shortName} · {formatDepth(seg.depthM, settings.depthUnit)} [S]
                           </text>
                         </g>
                       )}
@@ -345,64 +383,20 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   );
                 })}
               </svg>
-
-              {/* Map Legend Overlay */}
-              <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-slate-700/80 bg-navy-950/90 px-3 py-2 font-mono text-[10px] text-slate-300">
-                Drag to pan · Click any utility line to inspect depth & material · [S] = Sample
-              </div>
-            </div>
-          </div>
-
-          {/* Subsurface Depth Cross-Section Profile */}
-          <div className="panel-surface rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">
-                Subsurface Burial Depth Profile
-              </h3>
-              <DataSourceBadge
-                source={liveMappedSegments.length > 0 ? 'fastapi_yolo' : 'sample'}
-              />
-            </div>
-            <div className="mt-4 space-y-2.5">
-              {visibleSegments.map((seg) => {
-                const meta = UTILITY_CATEGORIES[seg.category];
-                const pct = Math.min(100, Math.round((seg.depthM / 3.0) * 100));
-                return (
-                  <button
-                    key={`prof-${seg.id}`}
-                    type="button"
-                    onClick={() => setSelectedSegment(seg)}
-                    className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-navy-800/50"
-                  >
-                    <span className="w-24 shrink-0 font-mono text-xs text-slate-300">
-                      {meta.shortName}
-                    </span>
-                    <div className="relative h-3 flex-1 overflow-hidden rounded-full bg-navy-950">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${pct}%`, backgroundColor: meta.colorHex }}
-                      />
-                    </div>
-                    <span className="w-20 shrink-0 text-right font-mono text-xs text-cyan-300">
-                      {formatDepth(seg.depthM, settings.depthUnit)}
-                    </span>
-                  </button>
-                );
-              })}
             </div>
           </div>
         </div>
 
-        {/* Right: Layer Toggles + Selected Utility Inspector */}
+        {/* Right: Layer Controls & Details */}
         <div className="space-y-5 xl:col-span-4">
           <div className="panel-surface rounded-xl p-5">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-cyan-400" />
-              <h2 className="text-sm font-semibold text-white">Utility Layer Controls</h2>
+              <h2 className="text-sm font-semibold text-white">Sample Corridor Layers</h2>
             </div>
             <div className="mt-4 space-y-2">
               {UTILITY_CATEGORY_LIST.map((cat) => {
-                const count = allSegments.filter((s) => s.category === cat.id).length;
+                const count = SAMPLE_MAPPED_UTILITIES.filter((s) => s.category === cat.id).length;
                 const enabled = visibleCategories[cat.id];
                 return (
                   <label
@@ -433,16 +427,12 @@ export const MappingPage: React.FC<MappingPageProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-cyan-400" />
-                <h2 className="text-sm font-semibold text-white">Selected Utility Details</h2>
+                <h2 className="text-sm font-semibold text-white">Selected Utility (Sample)</h2>
               </div>
-              {selectedSegment && (
-                <DataSourceBadge
-                  source={selectedSegment.source === 'fastapi_yolo' ? 'fastapi_yolo' : 'sample'}
-                />
-              )}
+              <DataSourceBadge source="sample" />
             </div>
 
-            {selectedSegment ? (
+            {selectedSegment && (
               <div className="mt-4 space-y-3 text-xs">
                 <div className="rounded-lg border border-slate-800 bg-navy-950/80 p-3">
                   <div className="font-semibold text-white">{selectedSegment.label}</div>
@@ -454,27 +444,15 @@ export const MappingPage: React.FC<MappingPageProps> = ({
 
                 <div className="grid grid-cols-2 gap-2.5 font-mono">
                   <div className="rounded-lg bg-navy-950/70 p-2.5">
-                    <div className="text-[10px] text-slate-500">ESTIMATED DEPTH</div>
+                    <div className="text-[10px] text-slate-500">SAMPLE DEPTH</div>
                     <div className="mt-0.5 text-sm font-semibold text-cyan-300">
                       {formatDepth(selectedSegment.depthM, settings.depthUnit)}
                     </div>
                   </div>
                   <div className="rounded-lg bg-navy-950/70 p-2.5">
-                    <div className="text-[10px] text-slate-500">DIAMETER / SPEC</div>
+                    <div className="text-[10px] text-slate-500">SPEC</div>
                     <div className="mt-0.5 text-sm font-semibold text-slate-200">
                       {selectedSegment.diameterMm} mm
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-navy-950/70 p-2.5">
-                    <div className="text-[10px] text-slate-500">MATERIAL</div>
-                    <div className="mt-0.5 text-slate-200">{selectedSegment.material}</div>
-                  </div>
-                  <div className="rounded-lg bg-navy-950/70 p-2.5">
-                    <div className="text-[10px] text-slate-500">CONFIDENCE</div>
-                    <div className="mt-0.5 text-slate-200">
-                      {selectedSegment.confidence !== null
-                        ? `${(selectedSegment.confidence * 100).toFixed(1)}%`
-                        : 'N/A (Sample)'}
                     </div>
                   </div>
                 </div>
@@ -483,11 +461,6 @@ export const MappingPage: React.FC<MappingPageProps> = ({
                   {selectedSegment.notes}
                 </p>
               </div>
-            ) : (
-              <p className="mt-4 text-xs text-slate-400">
-                Click any utility corridor on the interactive map to view depth, location, and
-                material details.
-              </p>
             )}
           </div>
         </div>

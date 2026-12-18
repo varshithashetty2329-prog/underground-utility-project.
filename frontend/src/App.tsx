@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import {
-  buildSamplePreviewDetections,
-  DEFAULT_PLATFORM_SETTINGS,
-  SAMPLE_PRESET_SCANS,
-} from './data/sampleData';
+import { DEFAULT_PLATFORM_SETTINGS, SAMPLE_PRESET_SCANS } from './data/sampleData';
 import { AiDetectionPage } from './pages/AiDetectionPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DatasetManagerPage } from './pages/DatasetManagerPage';
@@ -13,9 +9,19 @@ import { MappingPage } from './pages/MappingPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { ScannerPage } from './pages/ScannerPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { checkFastApiHealth, runYoloInference } from './services/api';
+import {
+  checkFastApiHealth,
+  fetchDatasetScans,
+  fetchDatasetSummary,
+  fetchScanDetail,
+  getDatasetScanImageUrl,
+  processDatasetScan,
+  runYoloInference,
+} from './services/api';
 import type {
   BackendHealthStatus,
+  DatasetScanMetadata,
+  DatasetSummaryResponse,
   InferenceResult,
   NavTab,
   PlatformSettings,
@@ -28,36 +34,132 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
+  const [settings, setSettings] = useState<PlatformSettings>({
+    ...DEFAULT_PLATFORM_SETTINGS,
+    dielectricConstant: 6.0,
+    timeWindowNs: 3.0,
+    scanLengthM: 0.24,
+  });
+
   const [health, setHealth] = useState<BackendHealthStatus>({
     state: 'unknown',
     checkedAt: null,
     latencyMs: null,
     modelLoaded: false,
     modelPath: null,
-    message: 'Click Test Connection to check Python FastAPI server.',
+    message: 'Checking Python FastAPI backend...',
   });
+
+  const [datasetSummary, setDatasetSummary] = useState<DatasetSummaryResponse | null>(null);
+  const [datasetScans, setDatasetScans] = useState<DatasetScanMetadata[]>([]);
+  const [isLoadingDataset, setIsLoadingDataset] = useState(false);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
+  const [selectedDatasetMeta, setSelectedDatasetMeta] = useState<DatasetScanMetadata | null>(null);
 
   const [activeScan, setActiveScan] = useState<UploadedScan | null>(null);
   const [latestInference, setLatestInference] = useState<InferenceResult | null>(null);
   const [isRunningInference, setIsRunningInference] = useState(false);
+  const [isProcessingScan, setIsProcessingScan] = useState(false);
 
-  // Pre-generate default synthetic radargram for Dashboard sample visualization
+  // Offline fallback synthetic preview only used when FastAPI is unreachable
   const dashboardSampleUrl = useMemo(() => {
     const preset = SAMPLE_PRESET_SCANS[0];
     return generateSyntheticBScanDataUrl(960, 540, preset.targets);
   }, []);
 
+  const handleSelectDatasetScan = useCallback(
+    async (scanId: string, goToTab?: NavTab) => {
+      if (goToTab) setActiveTab(goToTab);
+      try {
+        const detail = await fetchScanDetail(settings.backendUrl, scanId);
+        setSelectedDatasetMeta(detail);
+
+        const simCfg = (detail.simulation_config ?? {}) as Record<string, unknown>;
+        const epsR = Number(simCfg.relative_permittivity ?? 6.0);
+        const domainX = Number(simCfg.domain_x_m ?? 0.24);
+        const imageUrl = getDatasetScanImageUrl(settings.backendUrl, scanId);
+
+        setActiveScan({
+          id: `dataset-${scanId}`,
+          datasetScanId: scanId,
+          isDatasetAsset: true,
+          isSampleAsset: false,
+          name: detail.filename,
+          imageUrl,
+          width: 1200,
+          height: 750,
+          uploadedAt: new Date().toISOString(),
+          fileSizeBytes: 0,
+          dielectricConstant: epsR,
+          timeWindowNs: detail.time_window_ns,
+          scanLengthM: domainX,
+        });
+        setLatestInference(null);
+      } catch (err) {
+        setDatasetError(err instanceof Error ? err.message : 'Failed to load scan details.');
+      }
+    },
+    [settings.backendUrl]
+  );
+
+  const loadDatasetFromBackend = useCallback(
+    async (autoSelectFirst = true) => {
+      setIsLoadingDataset(true);
+      setDatasetError(null);
+      try {
+        const [summary, scans] = await Promise.all([
+          fetchDatasetSummary(settings.backendUrl),
+          fetchDatasetScans(settings.backendUrl),
+        ]);
+        setDatasetSummary(summary);
+        setDatasetScans(scans);
+        if (autoSelectFirst && scans.length > 0 && !activeScan) {
+          await handleSelectDatasetScan(scans[0].scan_id);
+        }
+      } catch (err) {
+        setDatasetError(
+          err instanceof Error ? err.message : 'Unable to fetch gpr_dataset from FastAPI.'
+        );
+      } finally {
+        setIsLoadingDataset(false);
+      }
+    },
+    [settings.backendUrl, activeScan, handleSelectDatasetScan]
+  );
+
   const handleCheckHealth = useCallback(async () => {
     setHealth((prev) => ({ ...prev, state: 'checking', message: 'Checking FastAPI server...' }));
     const res = await checkFastApiHealth(settings.backendUrl);
     setHealth(res);
-  }, [settings.backendUrl]);
+    if (res.state === 'connected') {
+      await loadDatasetFromBackend(true);
+    }
+  }, [settings.backendUrl, loadDatasetFromBackend]);
 
-  // Run one initial non-blocking health check on mount
   useEffect(() => {
     void handleCheckHealth();
   }, [handleCheckHealth]);
+
+  const handleProcessDatasetScan = useCallback(
+    async (scanId: string) => {
+      setIsProcessingScan(true);
+      try {
+        const meta =
+          selectedDatasetMeta?.scan_id === scanId
+            ? selectedDatasetMeta
+            : await fetchScanDetail(settings.backendUrl, scanId);
+        setSelectedDatasetMeta(meta);
+        const result = await processDatasetScan(settings.backendUrl, scanId, meta);
+        setLatestInference({
+          ...result,
+          scanId: `dataset-${scanId}`,
+        });
+      } finally {
+        setIsProcessingScan(false);
+      }
+    },
+    [settings.backendUrl, selectedDatasetMeta]
+  );
 
   const handleUploadFile = useCallback(
     (file: File) => {
@@ -76,48 +178,16 @@ export function App() {
           timeWindowNs: settings.timeWindowNs,
           scanLengthM: settings.scanLengthM,
           isSampleAsset: false,
+          isDatasetAsset: false,
           fileObject: file,
         };
+        setSelectedDatasetMeta(null);
         setActiveScan(newScan);
-        setLatestInference({
-          scanId: newScan.id,
-          status: 'awaiting_backend',
-          source: 'fastapi_yolo',
-          modelName: settings.modelWeightsPath,
-          inferenceTimeMs: null,
-          timestamp: new Date().toISOString(),
-          detections: [],
-          errorMessage:
-            'Image uploaded locally. Click "Run YOLO Prediction" to send to FastAPI.',
-        });
+        setLatestInference(null);
       };
       img.src = objectUrl;
     },
-    [settings.dielectricConstant, settings.timeWindowNs, settings.scanLengthM, settings.modelWeightsPath]
-  );
-
-  const handleLoadSamplePreset = useCallback(
-    (presetId: string, goToTab?: NavTab) => {
-      const preset = SAMPLE_PRESET_SCANS.find((p) => p.id === presetId) ?? SAMPLE_PRESET_SCANS[0];
-      const dataUrl = generateSyntheticBScanDataUrl(960, 540, preset.targets);
-      const sampleScan: UploadedScan = {
-        id: preset.id,
-        name: preset.name,
-        imageUrl: dataUrl,
-        width: 960,
-        height: 540,
-        uploadedAt: new Date().toISOString(),
-        fileSizeBytes: 184320,
-        dielectricConstant: preset.dielectricConstant,
-        timeWindowNs: preset.timeWindowNs,
-        scanLengthM: preset.scanLengthM,
-        isSampleAsset: true,
-      };
-      setActiveScan(sampleScan);
-      setLatestInference(null);
-      if (goToTab) setActiveTab(goToTab);
-    },
-    []
+    [settings.dielectricConstant, settings.timeWindowNs, settings.scanLengthM]
   );
 
   const handleUpdateActiveScanParams = useCallback((patch: Partial<UploadedScan>) => {
@@ -126,6 +196,10 @@ export function App() {
 
   const handleRunInference = useCallback(async () => {
     if (!activeScan) return;
+    if (activeScan.isDatasetAsset && activeScan.datasetScanId) {
+      await handleProcessDatasetScan(activeScan.datasetScanId);
+      return;
+    }
     setIsRunningInference(true);
     const result = await runYoloInference(activeScan, settings);
     setLatestInference(result);
@@ -133,55 +207,15 @@ export function App() {
       setHealth((prev) => ({
         ...prev,
         state: 'connected',
-        modelLoaded: true,
-        message: 'FastAPI inference responded successfully.',
+        modelLoaded: result.source === 'fastapi_yolo',
+        message:
+          result.source === 'fastapi_yolo'
+            ? 'FastAPI YOLO inference responded.'
+            : 'FastAPI baseline signal detector responded.',
       }));
     }
     setIsRunningInference(false);
-  }, [activeScan, settings]);
-
-  const handleLoadSamplePreviewOverlay = useCallback(() => {
-    const preset =
-      SAMPLE_PRESET_SCANS.find((p) => p.id === activeScan?.id) ?? SAMPLE_PRESET_SCANS[0];
-
-    if (!activeScan) {
-      const dataUrl = generateSyntheticBScanDataUrl(960, 540, preset.targets);
-      const sampleScan: UploadedScan = {
-        id: preset.id,
-        name: preset.name,
-        imageUrl: dataUrl,
-        width: 960,
-        height: 540,
-        uploadedAt: new Date().toISOString(),
-        fileSizeBytes: 184320,
-        dielectricConstant: preset.dielectricConstant,
-        timeWindowNs: preset.timeWindowNs,
-        scanLengthM: preset.scanLengthM,
-        isSampleAsset: true,
-      };
-      setActiveScan(sampleScan);
-      setLatestInference({
-        scanId: sampleScan.id,
-        status: 'sample_preview',
-        source: 'sample',
-        modelName: 'Sample Reference Geometry (Not YOLO)',
-        inferenceTimeMs: null,
-        timestamp: new Date().toISOString(),
-        detections: buildSamplePreviewDetections(preset),
-      });
-      return;
-    }
-
-    setLatestInference({
-      scanId: activeScan.id,
-      status: 'sample_preview',
-      source: 'sample',
-      modelName: 'Sample Reference Geometry (Not YOLO)',
-      inferenceTimeMs: null,
-      timestamp: new Date().toISOString(),
-      detections: buildSamplePreviewDetections(preset),
-    });
-  }, [activeScan]);
+  }, [activeScan, settings, handleProcessDatasetScan]);
 
   return (
     <div className="flex min-h-screen bg-navy-950 text-slate-100">
@@ -214,8 +248,13 @@ export function App() {
                 activeScan={activeScan}
                 latestInference={latestInference}
                 samplePreviewUrl={dashboardSampleUrl}
+                datasetSummary={datasetSummary}
+                datasetScans={datasetScans}
+                isLoadingDataset={isLoadingDataset}
+                datasetError={datasetError}
+                onRefreshDataset={() => void handleCheckHealth()}
+                onSelectDatasetScan={(id, tab) => void handleSelectDatasetScan(id, tab)}
                 onNavigate={setActiveTab}
-                onLoadSamplePreset={handleLoadSamplePreset}
               />
             )}
 
@@ -224,13 +263,17 @@ export function App() {
                 settings={settings}
                 health={health}
                 activeScan={activeScan}
+                selectedDatasetMeta={selectedDatasetMeta}
+                datasetScans={datasetScans}
+                isLoadingDataset={isLoadingDataset}
+                isProcessingScan={isProcessingScan}
                 latestInference={latestInference}
                 isRunningInference={isRunningInference}
                 onUploadFile={handleUploadFile}
                 onUpdateActiveScanParams={handleUpdateActiveScanParams}
-                onLoadSamplePreset={(id) => handleLoadSamplePreset(id)}
+                onSelectDatasetScan={(id) => void handleSelectDatasetScan(id)}
+                onProcessDatasetScan={handleProcessDatasetScan}
                 onRunInference={handleRunInference}
-                onLoadSamplePreviewOverlay={handleLoadSamplePreviewOverlay}
                 onNavigate={setActiveTab}
               />
             )}
@@ -238,11 +281,11 @@ export function App() {
             {activeTab === 'ai-detection' && (
               <AiDetectionPage
                 settings={settings}
+                health={health}
                 activeScan={activeScan}
                 latestInference={latestInference}
-                isRunningInference={isRunningInference}
-                onRunInference={handleRunInference}
-                onLoadSamplePreviewOverlay={handleLoadSamplePreviewOverlay}
+                isRunningInference={isRunningInference || isProcessingScan}
+                onProcessCurrentScan={handleRunInference}
                 onNavigate={setActiveTab}
               />
             )}
@@ -250,17 +293,27 @@ export function App() {
             {activeTab === 'mapping' && (
               <MappingPage
                 settings={settings}
-                activeScan={activeScan}
-                latestInference={latestInference}
+                datasetScans={datasetScans}
+                selectedScanId={activeScan?.datasetScanId ?? null}
+                onSelectDatasetScan={(id) => void handleSelectDatasetScan(id, 'scanner')}
               />
             )}
 
-            {activeTab === 'dataset' && <DatasetManagerPage />}
+            {activeTab === 'dataset' && (
+              <DatasetManagerPage
+                settings={settings}
+                health={health}
+                datasetSummary={datasetSummary}
+                datasetScans={datasetScans}
+                isLoadingDataset={isLoadingDataset}
+              />
+            )}
 
             {activeTab === 'reports' && (
               <ReportsPage
                 settings={settings}
                 activeScan={activeScan}
+                selectedDatasetMeta={selectedDatasetMeta}
                 latestInference={latestInference}
               />
             )}

@@ -15,7 +15,7 @@ export type UtilityCategory =
   | 'sewer_drain'
   | 'rebar_void';
 
-export type PredictionSource = 'sample' | 'fastapi_yolo';
+export type PredictionSource = 'sample' | 'fastapi_yolo' | 'baseline_signal_processing';
 
 export interface NormalizedBBox {
   x1: number; // 0..1 from left
@@ -28,13 +28,14 @@ export interface UtilityDetection {
   id: string;
   category: UtilityCategory;
   label: string;
-  /** Real confidence from YOLO (0..1), or null when showing unverified sample placeholder */
+  /** Real confidence from YOLO (0..1), or null when baseline/sample */
   confidence: number | null;
   bbox: NormalizedBBox;
   estimatedDepthM: number;
   twoWayTravelTimeNs: number;
   lateralPositionM: number;
   source: PredictionSource;
+  signalEnergyZscore?: number;
   notes?: string;
 }
 
@@ -50,7 +51,99 @@ export interface UploadedScan {
   timeWindowNs: number;
   scanLengthM: number;
   isSampleAsset: boolean;
+  isDatasetAsset?: boolean;
+  datasetScanId?: string;
   fileObject?: File;
+}
+
+export interface PreprocessingVisualizations {
+  raw_bscan_data_url?: string;
+  background_removed_data_url?: string;
+  gain_enhanced_data_url?: string;
+  energy_heatmap_data_url?: string;
+  contrast_enhanced_data_url?: string;
+}
+
+export interface SignalStats {
+  samples: number;
+  traces: number;
+  raw_min: number;
+  raw_max: number;
+  raw_rms: number;
+  bg_removed_rms: number;
+}
+
+export interface YoloReadinessInfo {
+  trained_weights_found: boolean;
+  weight_files: string[];
+  active_weight_path: string | null;
+  yolo_annotations_found: boolean;
+  annotation_file_count: number;
+  data_yaml_found: boolean;
+  workflow_mode: 'yolo_model' | 'baseline_signal_processing';
+  status_message: string;
+  future_training_structure: {
+    images_dir: string;
+    labels_dir: string;
+    data_yaml: string;
+    expected_weights: string;
+  };
+}
+
+export interface DatasetScanAssets {
+  image_available: boolean;
+  npy_available: boolean;
+  h5_trace_count: number;
+  gprmax_in_available: boolean;
+}
+
+export interface DatasetScanMetadata {
+  scan_id: string;
+  scan_number: number | null;
+  filename: string;
+  object_type: string;
+  num_traces: number;
+  samples: number;
+  time_step_s: number;
+  time_window_ns: number;
+  center_y_m: number;
+  radius_m: number;
+  status: string;
+  depth_center_m: number;
+  top_depth_m: number;
+  assets: DatasetScanAssets;
+  simulation_config?: Record<string, unknown>;
+}
+
+export interface DatasetSummaryResponse {
+  dataset_root: string;
+  metadata_csv_present: boolean;
+  scan_count: number;
+  png_count: number;
+  npy_count: number;
+  h5_trace_count: number;
+  gprmax_in_count: number;
+  yolo_readiness: YoloReadinessInfo;
+  scans: DatasetScanMetadata[];
+}
+
+export interface H5InspectionResponse {
+  scan_id: string;
+  trace_count: number;
+  first_file: string;
+  last_file: string;
+  title: string;
+  gprmax_version: string;
+  iterations: number;
+  dt_s: number;
+  dx_dy_dz_m: number[];
+  available_field_components: string[];
+  rx_x_range_m: [number | null, number | null];
+  sample_trace_ez_stats: {
+    min: number;
+    max: number;
+    std: number;
+  };
 }
 
 export interface InferenceResult {
@@ -61,6 +154,10 @@ export interface InferenceResult {
   inferenceTimeMs: number | null;
   timestamp: string;
   detections: UtilityDetection[];
+  visualizations?: PreprocessingVisualizations;
+  signalStats?: SignalStats;
+  dataSource?: string;
+  yoloReadiness?: YoloReadinessInfo;
   errorMessage?: string;
   rawResponse?: unknown;
 }
@@ -87,7 +184,7 @@ export interface MappedUtilitySegment {
   diameterMm: number;
   material: string;
   corridorSide: string;
-  points: Array<{ x: number; y: number }>; // SVG map coordinates 0..1000 x 0..560
+  points: Array<{ x: number; y: number }>;
   source: PredictionSource;
   confidence: number | null;
   notes: string;
@@ -134,6 +231,10 @@ export interface BackendHealthStatus {
   latencyMs: number | null;
   modelLoaded: boolean;
   modelPath: string | null;
+  datasetAvailable?: boolean;
+  scanCount?: number;
+  workflowMode?: 'yolo_model' | 'baseline_signal_processing';
+  yoloReadiness?: YoloReadinessInfo;
   message: string;
 }
 

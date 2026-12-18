@@ -1,7 +1,11 @@
-streamlit
-opencv-python
+fastapi
+uvicorn
+python-multipart
+h5py
 numpy
 pandas
-matplotlib
+opencv-python
 Pillow
+matplotlib
 ultralytics
+streamlit

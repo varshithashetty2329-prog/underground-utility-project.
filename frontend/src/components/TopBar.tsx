@@ -13,8 +13,9 @@ interface TopBarProps {
 
 const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
   dashboard: {
-    title: 'Engineering Overview',
-    subtitle: 'GPR subsurface diagnostics, sample baseline telemetry & pipeline readiness',
+    title: 'GPR Utility Detection & Strike Prevention',
+    subtitle:
+      'Real-Time ML-Based GPR System for Underground Utility Detection & Mapping in Indian Cities',
   },
   scanner: {
     title: 'GPR B-Scan Scanner',

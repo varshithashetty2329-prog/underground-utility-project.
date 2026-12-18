@@ -289,6 +289,8 @@ export const BScanViewport: React.FC<BScanViewportProps> = ({
                         {meta.shortName}
                         {det.confidence !== null
                           ? ` ${(det.confidence * 100).toFixed(0)}%`
+                          : det.source === 'baseline_signal_processing'
+                          ? ' · BASELINE'
                           : ' · SAMPLE'}
                       </span>
                       {/* Apex marker dot */}

@@ -1,20 +1,21 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   Cpu,
+  Database,
   Eye,
   FileImage,
   Loader2,
   Play,
   Sliders,
-  Sparkles,
   UploadCloud,
 } from 'lucide-react';
 import { BScanViewport } from '../components/BScanViewport';
 import { DataSourceBadge } from '../components/SampleBadge';
-import { SAMPLE_PRESET_SCANS } from '../data/sampleData';
 import type {
   BackendHealthStatus,
+  DatasetScanMetadata,
   InferenceResult,
   NavTab,
   PlatformSettings,
@@ -26,32 +27,48 @@ interface ScannerPageProps {
   settings: PlatformSettings;
   health: BackendHealthStatus;
   activeScan: UploadedScan | null;
+  selectedDatasetMeta: DatasetScanMetadata | null;
+  datasetScans: DatasetScanMetadata[];
+  isLoadingDataset: boolean;
+  isProcessingScan: boolean;
   latestInference: InferenceResult | null;
   isRunningInference: boolean;
   onUploadFile: (file: File) => void;
   onUpdateActiveScanParams: (patch: Partial<UploadedScan>) => void;
-  onLoadSamplePreset: (presetId: string) => void;
+  onSelectDatasetScan: (scanId: string) => void;
+  onProcessDatasetScan: (scanId: string) => Promise<void>;
   onRunInference: () => Promise<void>;
-  onLoadSamplePreviewOverlay: () => void;
   onNavigate: (tab: NavTab) => void;
 }
+
+type VisualizationLayer =
+  | 'original'
+  | 'background_removed'
+  | 'gain_enhanced'
+  | 'energy_heatmap'
+  | 'raw_bscan';
 
 export const ScannerPage: React.FC<ScannerPageProps> = ({
   settings,
   health,
   activeScan,
+  selectedDatasetMeta,
+  datasetScans,
+  isLoadingDataset,
+  isProcessingScan,
   latestInference,
   isRunningInference,
   onUploadFile,
   onUpdateActiveScanParams,
-  onLoadSamplePreset,
+  onSelectDatasetScan,
+  onProcessDatasetScan,
   onRunInference,
-  onLoadSamplePreviewOverlay,
   onNavigate,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [activeLayer, setActiveLayer] = useState<VisualizationLayer>('original');
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -61,13 +78,50 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
       return;
     }
     setUploadError(null);
+    setActiveLayer('original');
     onUploadFile(file);
   };
 
-  const activeDetections =
-    latestInference && latestInference.scanId === activeScan?.id
-      ? latestInference.detections
-      : [];
+  const scanInference =
+    latestInference && activeScan && latestInference.scanId === activeScan.id
+      ? latestInference
+      : null;
+
+  const visualizations = scanInference?.visualizations;
+
+  const displayedImageUrl = useMemo(() => {
+    if (!activeScan) return '';
+    if (activeLayer === 'background_removed' && visualizations?.background_removed_data_url) {
+      return visualizations.background_removed_data_url;
+    }
+    if (activeLayer === 'gain_enhanced' && visualizations?.gain_enhanced_data_url) {
+      return visualizations.gain_enhanced_data_url;
+    }
+    if (activeLayer === 'energy_heatmap' && visualizations?.energy_heatmap_data_url) {
+      return visualizations.energy_heatmap_data_url;
+    }
+    if (activeLayer === 'raw_bscan' && visualizations?.raw_bscan_data_url) {
+      return visualizations.raw_bscan_data_url;
+    }
+    if (
+      activeLayer === 'background_removed' &&
+      visualizations?.contrast_enhanced_data_url
+    ) {
+      return visualizations.contrast_enhanced_data_url;
+    }
+    return activeScan.imageUrl;
+  }, [activeScan, activeLayer, visualizations]);
+
+  // Only overlay matrix-aligned bounding boxes when viewing matrix-aligned visualizations
+  // (or on custom uploaded images where boxes are computed directly on the uploaded image)
+  const detectionsForViewport = useMemo(() => {
+    if (!scanInference) return [];
+    if (activeScan?.isDatasetAsset && activeLayer === 'original') {
+      // Original PNG includes matplotlib margins/axes; preprocessed views align 1:1 with the matrix
+      return [];
+    }
+    return scanInference.detections;
+  }, [scanInference, activeScan, activeLayer]);
 
   const velocity = activeScan
     ? computeWaveVelocityMPerNs(activeScan.dielectricConstant)
@@ -76,15 +130,79 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
     ? computeDepthMeters(activeScan.timeWindowNs, activeScan.dielectricConstant)
     : computeDepthMeters(settings.timeWindowNs, settings.dielectricConstant);
 
+  const isBusy = isRunningInference || isProcessingScan;
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left: Upload + Calibration + YOLO Inference Controls */}
+        {/* Left Column: Dataset Selector + Custom Upload + Calibration + Processing */}
         <div className="space-y-5 xl:col-span-4">
-          {/* Drag and Drop Upload */}
+          {/* Restored Dataset Selector */}
           <div className="panel-surface rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">1. Upload B-Scan Radargram</h2>
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-cyan-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  1. Restored `gpr_dataset` Scans
+                </h2>
+              </div>
+              <span className="font-mono text-[11px] text-cyan-300">
+                {datasetScans.length} scans
+              </span>
+            </div>
+
+            {isLoadingDataset ? (
+              <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+                Loading `metadata.csv` scans...
+              </div>
+            ) : datasetScans.length > 0 ? (
+              <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                {datasetScans.map((scan) => {
+                  const isSelected = activeScan?.datasetScanId === scan.scan_id;
+                  return (
+                    <button
+                      key={scan.scan_id}
+                      type="button"
+                      onClick={() => {
+                        setActiveLayer('original');
+                        onSelectDatasetScan(scan.scan_id);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                        isSelected
+                          ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                          : 'border-slate-800 bg-navy-950/70 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-mono font-semibold text-cyan-300">
+                          {scan.filename}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                          Depth {scan.depth_center_m.toFixed(2)}m · {scan.num_traces} traces ·{' '}
+                          {scan.assets.h5_trace_count} H5
+                        </div>
+                      </div>
+                      {scan.assets.npy_available && (
+                        <span className="ml-2 shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                          NPY
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-amber-300/90">
+                FastAPI offline ({settings.backendUrl}). Start backend to load the 10 B-scan files.
+              </p>
+            )}
+          </div>
+
+          {/* Custom Upload */}
+          <div className="panel-surface rounded-xl p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white">Or Upload Custom B-Scan</h2>
               <FileImage className="h-4 w-4 text-cyan-400" />
             </div>
 
@@ -100,20 +218,15 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
                 handleFiles(e.dataTransfer.files);
               }}
               onClick={() => fileInputRef.current?.click()}
-              className={`mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-7 text-center transition ${
+              className={`mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-5 text-center transition ${
                 isDragging
                   ? 'border-cyan-400 bg-cyan-500/10'
                   : 'border-slate-700 bg-navy-950/70 hover:border-cyan-500/50 hover:bg-navy-900/80'
               }`}
             >
-              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-300">
-                <UploadCloud className="h-5 w-5" />
-              </div>
-              <p className="mt-3 text-sm font-medium text-slate-200">
-                Drop GPR B-scan image here
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                or click to browse PNG, JPG, WEBP, BMP radargrams
+              <UploadCloud className="h-5 w-5 text-cyan-300" />
+              <p className="mt-2 text-xs font-medium text-slate-200">
+                Drop PNG/JPG B-scan or click to browse
               </p>
               <input
                 ref={fileInputRef}
@@ -130,46 +243,50 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
                 {uploadError}
               </div>
             )}
-
-            {/* Quick Sample Radargrams */}
-            <div className="mt-4 border-t border-slate-800 pt-4">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
-                  Synthetic Sample Presets
-                </span>
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                  DEMO
-                </span>
-              </div>
-              <div className="mt-2 space-y-2">
-                {SAMPLE_PRESET_SCANS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onLoadSamplePreset(preset.id)}
-                    className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      activeScan?.id === preset.id
-                        ? 'border-cyan-400/50 bg-cyan-500/10 text-cyan-100'
-                        : 'border-slate-800 bg-navy-950/70 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="font-mono font-medium text-cyan-300">{preset.name}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">{preset.description}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
-          {/* Scan Physics Calibration */}
+          {/* Scan Metadata & Calibration */}
           <div className="panel-surface rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">2. Radar Calibration</h2>
+              <h2 className="text-sm font-semibold text-white">2. Metadata & Calibration</h2>
               <Sliders className="h-4 w-4 text-cyan-400" />
             </div>
 
+            {selectedDatasetMeta && activeScan?.isDatasetAsset && (
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-cyan-500/20 bg-navy-950/80 p-3 font-mono text-[11px]">
+                <div>
+                  <span className="text-slate-500">Object:</span>{' '}
+                  <span className="text-slate-200">{selectedDatasetMeta.object_type}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Radius:</span>{' '}
+                  <span className="text-slate-200">{selectedDatasetMeta.radius_m} m</span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Center Depth:</span>{' '}
+                  <span className="text-cyan-300">
+                    {selectedDatasetMeta.depth_center_m.toFixed(3)} m
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Top Depth:</span>{' '}
+                  <span className="text-cyan-300">
+                    {selectedDatasetMeta.top_depth_m.toFixed(3)} m
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Traces:</span>{' '}
+                  <span className="text-slate-200">{selectedDatasetMeta.num_traces}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Samples:</span>{' '}
+                  <span className="text-slate-200">{selectedDatasetMeta.samples}</span>
+                </div>
+              </div>
+            )}
+
             {activeScan ? (
-              <div className="mt-4 space-y-3.5 text-xs">
+              <div className="mt-4 space-y-3 text-xs">
                 <div>
                   <div className="flex justify-between text-slate-300">
                     <span>Soil Dielectric Constant (εᵣ)</span>
@@ -190,41 +307,6 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="text-slate-400">Time Window (ns)</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={200}
-                      value={activeScan.timeWindowNs}
-                      onChange={(e) =>
-                        onUpdateActiveScanParams({
-                          timeWindowNs: Math.max(5, Number(e.target.value) || 50),
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="text-slate-400">Scan Length (m)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      step={0.5}
-                      value={activeScan.scanLengthM}
-                      onChange={(e) =>
-                        onUpdateActiveScanParams({
-                          scanLengthM: Math.max(1, Number(e.target.value) || 10),
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
-                    />
-                  </label>
-                </div>
-
                 <div className="grid grid-cols-2 gap-2 rounded-lg bg-navy-950/80 p-3 font-mono text-[11px]">
                   <div>
                     <div className="text-slate-500">Wave Velocity</div>
@@ -238,88 +320,83 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
               </div>
             ) : (
               <p className="mt-3 text-xs text-slate-400">
-                Upload a B-scan image or load a sample preset to configure dielectric velocity &
-                depth scaling.
+                Select a dataset scan or upload an image above.
               </p>
             )}
           </div>
 
-          {/* Prepare for YOLO Prediction */}
+          {/* Processing & Detection Trigger */}
           <div className="panel-surface rounded-xl p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">3. YOLO Inference Pipeline</h2>
+              <h2 className="text-sm font-semibold text-white">3. Process & Detect</h2>
               <Cpu className="h-4 w-4 text-cyan-400" />
             </div>
 
-            <div className="mt-3 space-y-2 rounded-lg bg-navy-950/80 p-3 font-mono text-[11px] text-slate-300">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Endpoint:</span>
-                <span className="truncate text-cyan-300">{settings.backendUrl}/api/v1/predict</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Model Weights:</span>
-                <span>{settings.modelWeightsPath}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Conf / IoU:</span>
-                <span>
-                  {settings.confidenceThreshold.toFixed(2)} / {settings.iouThreshold.toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">FastAPI Status:</span>
-                <span className={health.state === 'connected' ? 'text-emerald-400' : 'text-amber-300'}>
-                  {health.state === 'connected' ? 'CONNECTED' : 'OFFLINE'}
-                </span>
-              </div>
-            </div>
+            <p className="mt-2 text-xs text-slate-400">
+              {health.yoloReadiness?.trained_weights_found
+                ? 'Trained YOLO weights detected — inference will run Ultralytics YOLO.'
+                : 'Runs GPR background removal, gain enhancement, energy mapping, and honest baseline region detection.'}
+            </p>
 
             <div className="mt-4 space-y-2.5">
-              <button
-                type="button"
-                disabled={!activeScan || isRunningInference}
-                onClick={onRunInference}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-cyan transition hover:from-cyan-400 hover:to-blue-500 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {isRunningInference ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Sending to FastAPI YOLO...
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-4 w-4" />
-                    Run YOLO Prediction (FastAPI)
-                  </>
-                )}
-              </button>
-
-              {activeScan?.isSampleAsset && (
+              {activeScan?.isDatasetAsset && activeScan.datasetScanId ? (
                 <button
                   type="button"
-                  onClick={onLoadSamplePreviewOverlay}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-200 hover:bg-amber-500/20"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    await onProcessDatasetScan(activeScan.datasetScanId!);
+                    setActiveLayer('background_removed');
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-cyan transition hover:from-cyan-400 hover:to-blue-500 disabled:opacity-45"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Preview Sample Overlay (Demo Only)
+                  {isBusy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Processing NPY / H5 Traces...
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4" />
+                      Process Scan & Run Baseline Detection
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!activeScan || isBusy}
+                  onClick={onRunInference}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-cyan transition hover:from-cyan-400 hover:to-blue-500 disabled:opacity-45"
+                >
+                  {isBusy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Processing Image...
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4" />
+                      Run FastAPI Analysis
+                    </>
+                  )}
                 </button>
               )}
 
-              {latestInference && latestInference.scanId === activeScan?.id && (
+              {scanInference && (
                 <button
                   type="button"
                   onClick={() => onNavigate('ai-detection')}
                   className="flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-500/35 bg-navy-900 px-4 py-2 text-xs font-medium text-cyan-200 hover:bg-navy-800"
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  Open in AI Detection Inspector
+                  Inspect Detection Regions ({scanInference.detections.length})
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Right: Uploaded Image Viewport & Inference Status */}
+        {/* Right Column: Viewport + Signal Processing Visualizations */}
         <div className="space-y-4 xl:col-span-8">
           {activeScan ? (
             <>
@@ -327,81 +404,156 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-white">B-Scan Radargram Viewer</span>
                   <span className="font-mono text-xs text-slate-400">
-                    {activeScan.width}×{activeScan.height}px · {formatBytes(activeScan.fileSizeBytes)}
+                    {activeScan.width}×{activeScan.height}px
+                    {activeScan.fileSizeBytes > 0
+                      ? ` · ${formatBytes(activeScan.fileSizeBytes)}`
+                      : ''}
                   </span>
                 </div>
+
                 <DataSourceBadge
                   source={
-                    latestInference?.status === 'completed' &&
-                    latestInference.source === 'fastapi_yolo'
-                      ? 'fastapi_yolo'
-                      : latestInference?.status === 'sample_preview'
-                      ? 'sample'
+                    scanInference?.status === 'completed'
+                      ? scanInference.source === 'fastapi_yolo'
+                        ? 'fastapi_yolo'
+                        : 'baseline'
+                      : activeScan.isDatasetAsset
+                      ? 'dataset'
                       : 'awaiting'
                   }
                 />
               </div>
 
+              {/* Layer Switcher when processed visualizations exist */}
+              {visualizations && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-cyan-500/20 bg-navy-900/80 p-2">
+                  <span className="px-2 font-mono text-[11px] text-slate-400">Layer:</span>
+                  {[
+                    { id: 'original', label: 'Original PNG' },
+                    ...(visualizations.background_removed_data_url
+                      ? [{ id: 'background_removed', label: 'Background Removed' }]
+                      : []),
+                    ...(visualizations.gain_enhanced_data_url
+                      ? [{ id: 'gain_enhanced', label: 'Gain Enhanced' }]
+                      : []),
+                    ...(visualizations.energy_heatmap_data_url
+                      ? [{ id: 'energy_heatmap', label: 'Energy Heatmap' }]
+                      : []),
+                    ...(visualizations.raw_bscan_data_url
+                      ? [{ id: 'raw_bscan', label: 'Raw Matrix' }]
+                      : []),
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveLayer(tab.id as VisualizationLayer)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                        activeLayer === tab.id
+                          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40'
+                          : 'bg-navy-950 text-slate-400 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <BScanViewport
-                imageUrl={activeScan.imageUrl}
-                imageName={activeScan.name}
+                imageUrl={displayedImageUrl}
+                imageName={`${activeScan.name}${
+                  activeLayer !== 'original' ? ` [${activeLayer}]` : ''
+                }`}
                 dielectricConstant={activeScan.dielectricConstant}
                 timeWindowNs={activeScan.timeWindowNs}
                 scanLengthM={activeScan.scanLengthM}
                 depthUnit={settings.depthUnit}
-                detections={activeDetections}
+                detections={detectionsForViewport}
               />
 
-              {/* Inference Feedback Banner */}
-              {latestInference && latestInference.scanId === activeScan.id && (
-                <div
-                  className={`rounded-xl border p-4 text-xs ${
-                    latestInference.status === 'completed'
-                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
-                      : latestInference.status === 'sample_preview'
-                      ? 'border-amber-400/35 bg-amber-500/10 text-amber-100'
-                      : 'border-cyan-500/35 bg-navy-900/90 text-slate-200'
-                  }`}
-                >
-                  {latestInference.status === 'completed' && (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <strong>Live YOLO Inference Complete:</strong>{' '}
-                        {latestInference.detections.length} utility target(s) returned by{' '}
-                        <code className="font-mono">{latestInference.modelName}</code>
-                        {latestInference.inferenceTimeMs !== null
-                          ? ` in ${latestInference.inferenceTimeMs} ms`
-                          : ''}
-                        .
+              {activeScan.isDatasetAsset &&
+                activeLayer === 'original' &&
+                scanInference &&
+                scanInference.detections.length > 0 && (
+                  <div className="rounded-lg border border-cyan-500/25 bg-navy-900/70 px-3 py-2 text-xs text-slate-300">
+                    Tip: Switch layer to <strong>Background Removed</strong>,{' '}
+                    <strong>Gain Enhanced</strong>, or <strong>Energy Heatmap</strong> above to
+                    view matrix-aligned detection boxes without matplotlib axis margins.
+                  </div>
+                )}
+
+              {/* 4-Panel Preprocessing Visualizations */}
+              {visualizations && (
+                <div className="panel-surface rounded-xl p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-sm font-semibold text-white">
+                        Signal Preprocessing Visualizations
+                      </h3>
+                    </div>
+                    {scanInference?.signalStats && (
+                      <span className="font-mono text-[11px] text-slate-400">
+                        Source: {scanInference.dataSource} · {scanInference.signalStats.samples}×
+                        {scanInference.signalStats.traces} · RMS{' '}
+                        {scanInference.signalStats.raw_rms.toFixed(1)} →{' '}
+                        {scanInference.signalStats.bg_removed_rms.toFixed(1)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('ai-detection')}
-                        className="font-semibold text-emerald-300 underline"
-                      >
-                        View Bounding Boxes →
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
-                  {latestInference.status === 'sample_preview' && (
-                    <div>
-                      <strong>Sample Reference Overlay Active (Not Real AI):</strong> Showing
-                      illustrative hyperbola boxes for layout verification. Connect your Python
-                      FastAPI backend for real YOLO predictions.
-                    </div>
-                  )}
+                  <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {[
+                      {
+                        key: 'raw_bscan',
+                        title: 'Raw Trace Matrix',
+                        url: visualizations.raw_bscan_data_url,
+                      },
+                      {
+                        key: 'background_removed',
+                        title: 'Background Removed',
+                        url: visualizations.background_removed_data_url,
+                      },
+                      {
+                        key: 'gain_enhanced',
+                        title: 'Time-Gain Enhanced',
+                        url: visualizations.gain_enhanced_data_url,
+                      },
+                      {
+                        key: 'energy_heatmap',
+                        title: 'Energy Heatmap',
+                        url: visualizations.energy_heatmap_data_url,
+                      },
+                    ]
+                      .filter((p) => Boolean(p.url))
+                      .map((panel) => (
+                        <button
+                          key={panel.key}
+                          type="button"
+                          onClick={() => setActiveLayer(panel.key as VisualizationLayer)}
+                          className={`overflow-hidden rounded-lg border text-left transition ${
+                            activeLayer === panel.key
+                              ? 'border-cyan-400 bg-cyan-500/10'
+                              : 'border-slate-800 bg-navy-950 hover:border-slate-600'
+                          }`}
+                        >
+                          <img
+                            src={panel.url}
+                            alt={panel.title}
+                            className="h-32 w-full object-cover"
+                          />
+                          <div className="px-2.5 py-2 font-mono text-[11px] text-slate-200">
+                            {panel.title}
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
 
-                  {(latestInference.status === 'awaiting_backend' ||
-                    latestInference.status === 'error') && (
-                    <div>
-                      <strong>Ready for FastAPI Backend:</strong>{' '}
-                      {latestInference.errorMessage ??
-                        'Uploaded B-scan is staged locally. Start FastAPI at ' +
-                          settings.backendUrl +
-                          ' to run YOLO inference.'}
-                    </div>
-                  )}
+              {scanInference?.status === 'error' && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-xs text-red-200">
+                  <strong>Processing Error:</strong> {scanInference.errorMessage}
                 </div>
               )}
             </>
@@ -411,20 +563,12 @@ export const ScannerPage: React.FC<ScannerPageProps> = ({
                 <UploadCloud className="h-8 w-8" />
               </div>
               <h3 className="mt-4 text-base font-semibold text-white">
-                No GPR B-Scan Image Loaded
+                Select a Restored Scan or Upload a B-Scan Image
               </h3>
               <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-400">
-                Upload a GPR B-scan radargram image on the left to inspect depth scales, adjust
-                dielectric calibration, and submit to your FastAPI + Colab YOLO backend—or load a
-                synthetic sample preset to preview the interface.
+                Choose any of the 10 B-scan files from <code className="font-mono">gpr_dataset</code>{' '}
+                on the left to inspect its real metadata, HDF5 traces, and preprocessing layers.
               </p>
-              <button
-                type="button"
-                onClick={() => onLoadSamplePreset(SAMPLE_PRESET_SCANS[0].id)}
-                className="mt-5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
-              >
-                Load Synthetic Sample B-Scan
-              </button>
             </div>
           )}
         </div>
