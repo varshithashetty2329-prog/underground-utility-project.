@@ -17,7 +17,9 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
+from .annotations import get_annotation, list_annotations, save_annotation
 from .config import settings
 from .dataset_loader import GPRDatasetLoader
 from .detection import (
@@ -191,3 +193,60 @@ async def predict_uploaded_bscan(
     )
     result["inference_time_ms"] = round((time.perf_counter() - started) * 1000.0, 2)
     return result
+
+
+class AnnotationBoxPayload(BaseModel):
+    class_id: int = 0
+    class_name: str = "underground_pipe"
+    xc: float = Field(..., ge=0.0, le=1.0)
+    yc: float = Field(..., ge=0.0, le=1.0)
+    w: float = Field(..., gt=0.0, le=1.0)
+    h: float = Field(..., gt=0.0, le=1.0)
+
+
+class SaveAnnotationRequest(BaseModel):
+    status: str = "verified"
+    notes: str = ""
+    boxes: list[AnnotationBoxPayload]
+
+
+@app.get("/api/v1/annotations")
+def api_list_annotations() -> dict[str, Any]:
+    """List YOLO annotation status and boxes for all scans."""
+    items = list_annotations(loader, settings)
+    return {
+        "class_names": ["underground_pipe"],
+        "count": len(items),
+        "annotations": items,
+    }
+
+
+@app.get("/api/v1/annotations/{scan_id}")
+def api_get_annotation(scan_id: str) -> dict[str, Any]:
+    """Retrieve saved YOLO annotations and verification status for a scan."""
+    return get_annotation(scan_id, loader, settings)
+
+
+@app.put("/api/v1/annotations/{scan_id}")
+def api_save_annotation(scan_id: str, payload: SaveAnnotationRequest) -> dict[str, Any]:
+    """Save verified or draft YOLO annotations for a scan and render preview PNG."""
+    boxes_dicts = [b.model_dump() for b in payload.boxes]
+    return save_annotation(
+        scan_id=scan_id,
+        boxes=boxes_dicts,
+        status=payload.status,
+        notes=payload.notes,
+        loader=loader,
+        cfg=settings,
+    )
+
+
+@app.get("/api/v1/annotations/{scan_id}/preview")
+def api_get_annotation_preview(scan_id: str) -> FileResponse:
+    """Serve the rendered visual verification PNG with boxes overlaid on the original scan."""
+    loader.get_scan(scan_id)
+    preview_path = settings.project_root / "outputs" / "annotation_previews" / f"{scan_id}_preview.png"
+    if not preview_path.exists():
+        raise FileNotFoundError(f"Preview image not generated yet for '{scan_id}'.")
+    return FileResponse(path=str(preview_path), media_type="image/png", filename=preview_path.name)
+

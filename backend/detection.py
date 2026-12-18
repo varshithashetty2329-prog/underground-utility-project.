@@ -23,9 +23,16 @@ SPEED_OF_LIGHT_M_PER_NS = 0.299792458
 def inspect_yolo_readiness(cfg: Settings = settings) -> dict[str, Any]:
     """Inspect models/ and dataset/ to verify whether trained YOLO weights and labels exist."""
     pt_files = sorted(cfg.models_dir.glob("*.pt")) if cfg.models_dir.exists() else []
+    prepared_labels_dir = cfg.yolo_dataset_dir / "labels"
     label_files = (
-        sorted(cfg.yolo_dataset_dir.rglob("*.txt"))
-        if cfg.yolo_dataset_dir.exists()
+        sorted(prepared_labels_dir.rglob("*.txt"))
+        if prepared_labels_dir.exists()
+        else []
+    )
+    raw_labels_dir = cfg.yolo_dataset_dir / "labels_raw"
+    draft_label_files = (
+        sorted(raw_labels_dir.glob("*.txt"))
+        if raw_labels_dir.exists()
         else []
     )
     yaml_files = (
@@ -41,6 +48,7 @@ def inspect_yolo_readiness(cfg: Settings = settings) -> dict[str, Any]:
         "active_weight_path": str(pt_files[0]) if pt_files else None,
         "yolo_annotations_found": len(label_files) > 0,
         "annotation_file_count": len(label_files),
+        "draft_annotation_count": len(draft_label_files),
         "data_yaml_found": len(yaml_files) > 0,
         "workflow_mode": "yolo_model" if trained_weights_found else "baseline_signal_processing",
         "status_message": (

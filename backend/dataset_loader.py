@@ -190,20 +190,20 @@ class GPRDatasetLoader:
 
     def load_bscan_matrix(self, scan_id: str) -> tuple[np.ndarray, str, dict[str, Any]]:
         """
-        Load raw 2D B-scan matrix (samples x num_traces) from .npy if present,
-        otherwise assemble directly from the 60 gprMax .h5 trace files (rxs/rx1/Ez).
+        Load raw 2D B-scan matrix (samples x num_traces) from the authoritative gprMax
+        .h5 trace files (rxs/rx1/Ez) when available, falling back to .npy if needed.
         """
         scan = self.get_scan(scan_id)
-        npy_path = self.cfg.data_dir / f"{scan_id}.npy"
-        if npy_path.exists():
-            arr = np.load(npy_path).astype(np.float32)
-            return arr, "npy", {"npy_file": npy_path.name, "shape": list(arr.shape)}
-
         scan_num = scan["scan_number"]
         h5_files = self._get_h5_index().get(scan_num, []) if scan_num is not None else []
+        npy_path = self.cfg.data_dir / f"{scan_id}.npy"
+
         if not h5_files:
+            if npy_path.exists():
+                arr = np.load(npy_path).astype(np.float32)
+                return arr, "npy", {"npy_file": npy_path.name, "shape": list(arr.shape)}
             raise FileNotFoundError(
-                f"Neither .npy nor .h5 trace files found for scan '{scan_id}'"
+                f"Neither .h5 trace files nor .npy found for scan '{scan_id}'"
             )
 
         traces: list[np.ndarray] = []

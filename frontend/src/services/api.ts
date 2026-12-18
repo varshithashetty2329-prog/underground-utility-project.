@@ -6,10 +6,12 @@ import type {
   InferenceResult,
   PlatformSettings,
   PreprocessingVisualizations,
+  ScanAnnotationRecord,
   SignalStats,
   UploadedScan,
   UtilityCategory,
   UtilityDetection,
+  YoloAnnotationBox,
   YoloReadinessInfo,
 } from '../types/gpr';
 import { computeDepthMeters, UTILITY_CATEGORIES } from '../utils/physics';
@@ -205,6 +207,42 @@ export async function fetchH5Inspection(
     throw new Error(`Failed to inspect HDF5 simulation traces (HTTP ${res.status})`);
   }
   return (await res.json()) as H5InspectionResponse;
+}
+
+export async function fetchAnnotations(backendUrl: string): Promise<ScanAnnotationRecord[]> {
+  const base = cleanBaseUrl(backendUrl);
+  const res = await fetch(`${base}/api/v1/annotations`);
+  if (!res.ok) {
+    throw new Error(`Failed to load annotations (HTTP ${res.status})`);
+  }
+  const payload = (await res.json()) as { annotations: ScanAnnotationRecord[] };
+  return payload.annotations ?? [];
+}
+
+export async function saveScanAnnotation(
+  backendUrl: string,
+  scanId: string,
+  status: 'unlabeled' | 'draft' | 'verified' | 'uncertain',
+  notes: string,
+  boxes: YoloAnnotationBox[]
+): Promise<ScanAnnotationRecord> {
+  const base = cleanBaseUrl(backendUrl);
+  const res = await fetch(`${base}/api/v1/annotations/${encodeURIComponent(scanId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, notes, boxes }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Failed to save annotation (HTTP ${res.status})${errText ? `: ${errText}` : ''}`);
+  }
+  return (await res.json()) as ScanAnnotationRecord;
+}
+
+export function getAnnotationPreviewUrl(backendUrl: string, scanId: string, cacheKey?: number): string {
+  const base = cleanBaseUrl(backendUrl);
+  const suffix = cacheKey ? `?t=${cacheKey}` : '';
+  return `${base}/api/v1/annotations/${encodeURIComponent(scanId)}/preview${suffix}`;
 }
 
 export async function processDatasetScan(

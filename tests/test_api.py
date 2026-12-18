@@ -65,7 +65,7 @@ class TestGprBackendApi(unittest.TestCase):
 
     def test_process_npy_and_h5_scans(self) -> None:
         for scan_id, expected_source in [
-            ("metal_pipe_001", "npy"),
+            ("metal_pipe_001", "h5_traces"),
             ("metal_pipe_008", "h5_traces"),
         ]:
             resp = self.client.post(f"/api/v1/scans/{scan_id}/process")
@@ -93,6 +93,17 @@ class TestGprBackendApi(unittest.TestCase):
         self.assertEqual(data["workflow_mode"], "baseline_signal_processing")
         for pred in data["predictions"]:
             self.assertIsNone(pred["confidence"])
+
+    def test_annotations_listing_and_preview(self) -> None:
+        resp = self.client.get("/api/v1/annotations")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["count"], 10)
+        self.assertEqual(data["class_names"], ["underground_pipe"])
+
+        prev_resp = self.client.get("/api/v1/annotations/metal_pipe_002/preview")
+        self.assertEqual(prev_resp.status_code, 200)
+        self.assertEqual(prev_resp.headers["content-type"], "image/png")
 
     def test_missing_scan_returns_404(self) -> None:
         resp = self.client.get("/api/v1/scans/nonexistent_scan")

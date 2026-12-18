@@ -4,46 +4,39 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   body {
-    background-color: #040914;
-    color: #e2e8f0;
+    background-color: #f8fafc;
+    color: #0f172a;
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
 
-  /* Custom engineering scrollbars */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
 
   ::-webkit-scrollbar-track {
-    background: #071020;
+    background: #f1f5f9;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #16294d;
+    background: #cbd5e1;
     border-radius: 4px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #0891b2;
+    background: #94a3b8;
   }
 }
 
 @layer utilities {
-  .bg-grid-engineering {
-    background-image:
-      linear-gradient(to right, rgba(34, 211, 238, 0.05) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(34, 211, 238, 0.05) 1px, transparent 1px);
-    background-size: 32px 32px;
-  }
-
   .panel-surface {
-    background: linear-gradient(180deg, rgba(11, 22, 44, 0.92) 0%, rgba(7, 16, 32, 0.96) 100%);
-    border: 1px solid rgba(56, 189, 248, 0.14);
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
   }
 }
 
@@ -58,6 +51,7 @@
   .print-only-light {
     background: #ffffff !important;
     color: #0f172a !important;
-    border-color: #cbd5e1 !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
   }
 }

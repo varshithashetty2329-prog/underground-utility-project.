@@ -1,11 +1,11 @@
 export type NavTab =
-  | 'dashboard'
-  | 'scanner'
-  | 'ai-detection'
-  | 'mapping'
-  | 'dataset'
-  | 'reports'
-  | 'settings';
+  | 'home'
+  | 'scan'
+  | 'gallery'
+  | 'find-pipes'
+  | 'underground-view'
+  | 'my-results'
+  | 'developer-info';
 
 export type UtilityCategory =
   | 'power_cable'
@@ -73,12 +73,34 @@ export interface SignalStats {
   bg_removed_rms: number;
 }
 
+export interface YoloAnnotationBox {
+  class_id: number;
+  class_name: string;
+  xc: number;
+  yc: number;
+  w: number;
+  h: number;
+}
+
+export interface ScanAnnotationRecord {
+  scan_id: string;
+  filename: string;
+  top_depth_m: number;
+  depth_center_m: number;
+  status: 'unlabeled' | 'draft' | 'verified' | 'uncertain';
+  notes: string;
+  updated_at: string | null;
+  boxes: YoloAnnotationBox[];
+  yolo_txt: string;
+}
+
 export interface YoloReadinessInfo {
   trained_weights_found: boolean;
   weight_files: string[];
   active_weight_path: string | null;
   yolo_annotations_found: boolean;
   annotation_file_count: number;
+  draft_annotation_count?: number;
   data_yaml_found: boolean;
   workflow_mode: 'yolo_model' | 'baseline_signal_processing';
   status_message: string;

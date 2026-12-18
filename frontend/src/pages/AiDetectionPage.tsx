@@ -1,17 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Code2, Cpu, Filter, Play, UploadCloud } from 'lucide-react';
+import { Activity, AlertCircle, CheckCircle2, Cpu, Play, UploadCloud } from 'lucide-react';
 import { BScanViewport } from '../components/BScanViewport';
-import { DataSourceBadge, SampleNoticeBanner } from '../components/SampleBadge';
+import { DataSourceBadge } from '../components/SampleBadge';
 import type {
   BackendHealthStatus,
   InferenceResult,
   NavTab,
   PlatformSettings,
   UploadedScan,
-  UtilityCategory,
   UtilityDetection,
 } from '../types/gpr';
-import { formatDepth, UTILITY_CATEGORIES, UTILITY_CATEGORY_LIST } from '../utils/physics';
+import { formatDepth, UTILITY_CATEGORIES } from '../utils/physics';
 
 interface AiDetectionPageProps {
   settings: PlatformSettings;
@@ -33,21 +32,21 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
   onNavigate,
 }) => {
   const [selectedDetection, setSelectedDetection] = useState<UtilityDetection | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<UtilityCategory | 'all'>('all');
-  const [showSchema, setShowSchema] = useState(false);
-
-  const detections = useMemo(() => {
-    if (!latestInference) return [];
-    if (categoryFilter === 'all') return latestInference.detections;
-    return latestInference.detections.filter((d) => d.category === categoryFilter);
-  }, [latestInference, categoryFilter]);
 
   const yoloReadiness = latestInference?.yoloReadiness ?? health.yoloReadiness;
+  const weightsPresent = Boolean(yoloReadiness?.trained_weights_found);
   const isLiveYolo =
     latestInference?.status === 'completed' && latestInference.source === 'fastapi_yolo';
   const isBaseline =
     latestInference?.status === 'completed' &&
     latestInference.source === 'baseline_signal_processing';
+
+  const detections = useMemo(() => {
+    if (!latestInference || !activeScan || latestInference.scanId !== activeScan.id) {
+      return [];
+    }
+    return latestInference.detections;
+  }, [latestInference, activeScan]);
 
   const displayImageUrl =
     latestInference?.visualizations?.background_removed_data_url ??
@@ -55,156 +54,122 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
     activeScan?.imageUrl ??
     '';
 
-  const expectedSchemaSnippet = JSON.stringify(
-    {
-      model_name: settings.modelWeightsPath,
-      workflow_mode: 'yolo_model',
-      inference_time_ms: 42,
-      predictions: [
-        {
-          class_id: 0,
-          class_name: 'metal_pipe',
-          confidence: 0.91,
-          bbox: [0.15, 0.42, 0.85, 0.72],
-          bbox_format: 'normalized',
-        },
-      ],
-    },
-    null,
-    2
-  );
-
   return (
     <div className="space-y-6">
-      {!isLiveYolo && (
-        <SampleNoticeBanner
-          variant="info"
-          title={
-            isBaseline
-              ? 'Baseline Signal-Processing Detection Active (No Trained YOLO Weights Present)'
-              : 'Detection Workflow Ready — No Trained YOLO Model Loaded Yet'
-          }
-          description={
-            yoloReadiness?.status_message ??
-            'No YOLO bounding-box labels (.txt) or trained .pt weights exist in gpr_dataset/models yet. The baseline detector identifies high-energy reflection regions via background subtraction without fabricating ML confidence scores.'
-          }
-          action={
-            activeScan && (
+      {/* Clean Model Status Section */}
+      <div className="panel-surface rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cpu className="h-4 w-4 text-teal-600" />
+            <h2 className="text-sm font-semibold text-navy-900">
+              Detection & Model Status Overview
+            </h2>
+          </div>
+          <DataSourceBadge source={weightsPresent ? 'fastapi_yolo' : 'baseline'} />
+        </div>
+
+        {!weightsPresent && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <p className="text-sm font-semibold text-navy-900">
+                  YOLO model has not been trained yet.
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  No trained <code className="font-mono">best.pt</code> weights are present in{' '}
+                  <code className="font-mono">models/</code>. Baseline signal processing remains
+                  available to analyze B-scans and locate high-energy reflection regions.
+                </p>
+              </div>
+            </div>
+            {activeScan && (
               <button
                 type="button"
                 onClick={onProcessCurrentScan}
                 disabled={isRunningInference}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-navy-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
               >
                 <Play className="h-3.5 w-3.5" />
-                {isRunningInference ? 'Processing...' : 'Run Detection Workflow'}
+                {isRunningInference ? 'Processing...' : 'Run Baseline Analysis'}
               </button>
-            )
-          }
-        />
-      )}
+            )}
+          </div>
+        )}
 
-      {/* YOLO Readiness Structure Card */}
-      <div className="panel-surface rounded-xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-cyan-400" />
-            <h2 className="text-sm font-semibold text-white">
-              YOLO Training & Model Readiness Check
-            </h2>
+        {/* Three Distinct Status Cards */}
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>1. Baseline Signal Processing</span>
+              <Activity className="h-4 w-4 text-blue-600" />
+            </div>
+            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Available & Active
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              Uses mean-trace background subtraction and energy thresholding. Does not report ML
+              confidence scores.
+            </p>
           </div>
-          <DataSourceBadge
-            source={isLiveYolo ? 'fastapi_yolo' : isBaseline ? 'baseline' : 'awaiting'}
-          />
-        </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 font-mono text-xs sm:grid-cols-4">
-          <div className="rounded-lg bg-navy-950/80 p-3">
-            <div className="text-[10px] text-slate-500">TRAINED WEIGHTS (.pt)</div>
-            <div
-              className={`mt-1 font-semibold ${
-                yoloReadiness?.trained_weights_found ? 'text-emerald-400' : 'text-amber-300'
-              }`}
-            >
-              {yoloReadiness?.trained_weights_found
-                ? yoloReadiness.weight_files.join(', ')
-                : 'None (0 files)'}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>2. YOLO Model Training Status</span>
+              <Cpu className="h-4 w-4 text-teal-600" />
             </div>
+            <div className="mt-2">
+              <span
+                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  weightsPresent
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {weightsPresent ? 'Trained Weights Present' : 'Not Trained Yet'}
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              Prepared labels: {yoloReadiness?.annotation_file_count ?? 0} · Draft boxes:{' '}
+              {yoloReadiness?.draft_annotation_count ?? 0}
+            </p>
           </div>
-          <div className="rounded-lg bg-navy-950/80 p-3">
-            <div className="text-[10px] text-slate-500">YOLO ANNOTATIONS (.txt)</div>
-            <div className="mt-1 font-semibold text-amber-300">
-              {yoloReadiness?.annotation_file_count ?? 0} files
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>3. YOLO Model Loading Status</span>
+              <CheckCircle2 className="h-4 w-4 text-slate-500" />
             </div>
-          </div>
-          <div className="rounded-lg bg-navy-950/80 p-3">
-            <div className="text-[10px] text-slate-500">ACTIVE WORKFLOW</div>
-            <div className="mt-1 font-semibold text-cyan-300">
-              {yoloReadiness?.workflow_mode ?? 'baseline_signal_processing'}
+            <div className="mt-2">
+              <span
+                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  health.modelLoaded
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {health.modelLoaded ? 'Model Loaded' : 'Not Loaded (best.pt missing)'}
+              </span>
             </div>
-          </div>
-          <div className="rounded-lg bg-navy-950/80 p-3">
-            <div className="text-[10px] text-slate-500">FUTURE WEIGHTS PATH</div>
-            <div className="mt-1 truncate text-slate-300">
-              {yoloReadiness?.future_training_structure?.expected_weights ?? 'models/best.pt'}
-            </div>
+            <p className="mt-2 truncate font-mono text-[11px] text-slate-500">
+              Expected path: {yoloReadiness?.future_training_structure?.expected_weights ?? 'models/best.pt'}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Filter Toolbar */}
-      <div className="panel-surface flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Filter className="h-4 w-4 text-cyan-400" />
-          <span className="text-xs font-medium text-slate-300">Filter Region Class:</span>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('all')}
-            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-              categoryFilter === 'all'
-                ? 'border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
-                : 'border-slate-800 bg-navy-950 text-slate-400 hover:text-white'
-            }`}
-          >
-            All ({latestInference?.detections.length ?? 0})
-          </button>
-          {UTILITY_CATEGORY_LIST.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setCategoryFilter(cat.id)}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                categoryFilter === cat.id
-                  ? cat.badgeClass
-                  : 'border-slate-800 bg-navy-950 text-slate-400 hover:text-white'
-              }`}
-            >
-              {cat.shortName}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowSchema((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 font-mono text-xs text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200"
-        >
-          <Code2 className="h-3.5 w-3.5" />
-          {showSchema ? 'Hide JSON Payload' : 'JSON Payload'}
-        </button>
-      </div>
-
-      {/* Main Viewer + Detection Table */}
+      {/* Active Scan Detection Results */}
       {activeScan ? (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           <div className="xl:col-span-7">
             <BScanViewport
               imageUrl={displayImageUrl}
-              imageName={`${activeScan.name} (${
+              imageName={`${activeScan.name}${
                 latestInference?.visualizations?.background_removed_data_url
-                  ? 'Background Removed'
-                  : 'Uploaded'
-              })`}
+                  ? ' (Background Removed)'
+                  : ''
+              }`}
               dielectricConstant={activeScan.dielectricConstant}
               timeWindowNs={activeScan.timeWindowNs}
               scanLengthM={activeScan.scanLengthM}
@@ -215,18 +180,17 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
             />
           </div>
 
-          <div className="space-y-4 xl:col-span-5">
+          <div className="xl:col-span-5">
             <div className="panel-surface overflow-hidden rounded-xl">
-              <div className="flex items-center justify-between border-b border-cyan-500/15 px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-cyan-400" />
-                  <h2 className="text-sm font-semibold text-white">
-                    Detected Reflection Regions ({detections.length})
-                  </h2>
-                </div>
+              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+                <h3 className="text-sm font-semibold text-navy-900">
+                  {isLiveYolo
+                    ? `YOLO Predictions (${detections.length})`
+                    : `Baseline Detected Regions (${detections.length})`}
+                </h3>
                 {latestInference?.inferenceTimeMs !== null &&
                   latestInference?.inferenceTimeMs !== undefined && (
-                    <span className="font-mono text-[11px] text-cyan-300">
+                    <span className="font-mono text-xs text-slate-500">
                       {latestInference.inferenceTimeMs} ms
                     </span>
                   )}
@@ -234,16 +198,16 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
 
               {detections.length === 0 ? (
                 <div className="p-8 text-center">
-                  <p className="text-sm font-medium text-slate-200">
-                    Scan Not Processed Yet
+                  <p className="text-sm font-medium text-navy-900">
+                    No Analysis Run for This Scan Yet
                   </p>
-                  <p className="mt-1.5 text-xs text-slate-400">
-                    Click <strong>Run Detection Workflow</strong> above or process the scan from the
+                  <p className="mt-1 text-xs text-slate-500">
+                    Click <strong>Run Baseline Analysis</strong> above or process the scan in the
                     GPR Scanner page.
                   </p>
                 </div>
               ) : (
-                <div className="max-h-[500px] divide-y divide-slate-800/80 overflow-y-auto">
+                <div className="max-h-[460px] divide-y divide-slate-100 overflow-y-auto">
                   {detections.map((det) => {
                     const meta = UTILITY_CATEGORIES[det.category];
                     const isSelected = selectedDetection?.id === det.id;
@@ -253,58 +217,48 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
                         type="button"
                         onClick={() => setSelectedDetection(det)}
                         className={`w-full px-4 py-3.5 text-left transition ${
-                          isSelected ? 'bg-cyan-500/10' : 'hover:bg-navy-800/50'
+                          isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${meta.badgeClass}`}
+                            className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
                           >
-                            {det.source === 'baseline_signal_processing'
-                              ? 'Baseline Anomaly'
-                              : meta.name}
+                            {isBaseline ? 'Baseline Signal Region' : meta.name}
                           </span>
                           {det.confidence !== null ? (
-                            <span className="font-mono text-xs font-semibold text-emerald-300">
-                              {(det.confidence * 100).toFixed(1)}% conf
+                            <span className="font-mono text-xs font-semibold text-emerald-700">
+                              {(det.confidence * 100).toFixed(1)}% confidence
                             </span>
                           ) : (
-                            <span className="rounded bg-blue-500/15 px-2 py-0.5 font-mono text-[10px] text-blue-200">
-                              Conf: N/A (Baseline)
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+                              Confidence: N/A (No ML)
                             </span>
                           )}
                         </div>
 
-                        <div className="mt-2 text-xs font-medium text-slate-200">{det.label}</div>
+                        <div className="mt-2 text-xs font-medium text-navy-900">{det.label}</div>
 
-                        <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px] text-slate-400">
+                        <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px] text-slate-600">
                           <div>
                             {det.signalEnergyZscore !== undefined ? (
                               <>
-                                Peak Energy:{' '}
-                                <span className="text-cyan-300">{det.signalEnergyZscore}σ</span>
+                                Energy:{' '}
+                                <span className="font-semibold text-teal-700">
+                                  {det.signalEnergyZscore}σ
+                                </span>
                               </>
                             ) : (
                               <>
                                 Depth:{' '}
-                                <span className="text-cyan-300">
+                                <span className="font-semibold text-teal-700">
                                   {formatDepth(det.estimatedDepthM, settings.depthUnit)}
                                 </span>
                               </>
                             )}
                           </div>
-                          <div>
-                            TWTT:{' '}
-                            <span className="text-slate-200">{det.twoWayTravelTimeNs} ns</span>
-                          </div>
-                          <div>
-                            Pos: <span className="text-slate-200">{det.lateralPositionM} m</span>
-                          </div>
-                        </div>
-
-                        <div className="mt-1.5 font-mono text-[10px] text-slate-500">
-                          BBox norm: [{det.bbox.x1.toFixed(2)}, {det.bbox.y1.toFixed(2)},{' '}
-                          {det.bbox.x2.toFixed(2)}, {det.bbox.y2.toFixed(2)}]
+                          <div>TWTT: {det.twoWayTravelTimeNs} ns</div>
+                          <div>Pos: {det.lateralPositionM} m</div>
                         </div>
                       </button>
                     );
@@ -312,59 +266,22 @@ export const AiDetectionPage: React.FC<AiDetectionPageProps> = ({
                 </div>
               )}
             </div>
-
-            {selectedDetection && (
-              <div className="panel-surface rounded-xl p-4 text-xs">
-                <div className="font-semibold text-white">Region Notes</div>
-                <p className="mt-1 text-slate-400">
-                  {selectedDetection.notes ?? 'Detected subsurface hyperbola reflection.'}
-                </p>
-                <div className="mt-3 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('reports')}
-                    className="rounded-lg bg-cyan-500/15 px-3 py-1.5 font-medium text-cyan-200 hover:bg-cyan-500/25"
-                  >
-                    Generate Scan Report →
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       ) : (
-        <div className="panel-surface flex min-h-[340px] flex-col items-center justify-center rounded-xl p-8 text-center">
-          <UploadCloud className="h-10 w-10 text-cyan-400" />
-          <h3 className="mt-3 text-base font-semibold text-white">Select or Upload a B-Scan</h3>
-          <p className="mt-1 max-w-md text-xs text-slate-400">
-            Select one of the 10 restored <code className="font-mono">gpr_dataset</code> scans or
-            upload a B-scan image in the GPR Scanner workspace first.
+        <div className="panel-surface flex min-h-[300px] flex-col items-center justify-center rounded-xl p-8 text-center">
+          <UploadCloud className="h-10 w-10 text-teal-600" />
+          <h3 className="mt-3 text-base font-semibold text-navy-900">No Scan Selected</h3>
+          <p className="mt-1 max-w-md text-xs text-slate-500">
+            Select a B-scan in the GPR Scanner page to view preprocessing and detection results.
           </p>
           <button
             type="button"
-            onClick={() => onNavigate('scanner')}
-            className="mt-4 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-navy-950 hover:bg-cyan-400"
+            onClick={() => onNavigate('scan')}
+            className="mt-4 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
           >
             Go to GPR Scanner
           </button>
-        </div>
-      )}
-
-      {showSchema && (
-        <div className="panel-surface rounded-xl p-5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-white">
-              {latestInference?.rawResponse
-                ? 'Backend JSON Response'
-                : 'Future YOLO Model JSON Contract (when models/*.pt exists)'}
-            </h3>
-            <span className="font-mono text-[11px] text-cyan-300">application/json</span>
-          </div>
-          <pre className="mt-3 max-h-96 overflow-auto rounded-lg border border-slate-800 bg-navy-950 p-4 font-mono text-xs text-cyan-200">
-            {latestInference?.rawResponse
-              ? JSON.stringify(latestInference.rawResponse, null, 2)
-              : expectedSchemaSnippet}
-          </pre>
         </div>
       )}
     </div>

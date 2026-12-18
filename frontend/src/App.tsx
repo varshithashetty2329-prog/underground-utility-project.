@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { DEFAULT_PLATFORM_SETTINGS, SAMPLE_PRESET_SCANS } from './data/sampleData';
-import { AiDetectionPage } from './pages/AiDetectionPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DatasetManagerPage } from './pages/DatasetManagerPage';
-import { MappingPage } from './pages/MappingPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { ScannerPage } from './pages/ScannerPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { DEFAULT_PLATFORM_SETTINGS } from './data/sampleData';
+import { DeveloperInfoPage } from './pages/DeveloperInfoPage';
+import { FindPipesPage } from './pages/FindPipesPage';
+import { HomePage } from './pages/HomePage';
+import { MyResultsPage } from './pages/MyResultsPage';
+import { ScanGalleryPage } from './pages/ScanGalleryPage';
+import { ScanUndergroundPage } from './pages/ScanUndergroundPage';
+import { UndergroundViewPage } from './pages/UndergroundViewPage';
 import {
   checkFastApiHealth,
   fetchDatasetScans,
@@ -27,10 +27,9 @@ import type {
   PlatformSettings,
   UploadedScan,
 } from './types/gpr';
-import { generateSyntheticBScanDataUrl } from './utils/bscanGenerator';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -47,7 +46,7 @@ export function App() {
     latencyMs: null,
     modelLoaded: false,
     modelPath: null,
-    message: 'Checking Python FastAPI backend...',
+    message: 'Checking scanning service...',
   });
 
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummaryResponse | null>(null);
@@ -60,12 +59,6 @@ export function App() {
   const [latestInference, setLatestInference] = useState<InferenceResult | null>(null);
   const [isRunningInference, setIsRunningInference] = useState(false);
   const [isProcessingScan, setIsProcessingScan] = useState(false);
-
-  // Offline fallback synthetic preview only used when FastAPI is unreachable
-  const dashboardSampleUrl = useMemo(() => {
-    const preset = SAMPLE_PRESET_SCANS[0];
-    return generateSyntheticBScanDataUrl(960, 540, preset.targets);
-  }, []);
 
   const handleSelectDatasetScan = useCallback(
     async (scanId: string, goToTab?: NavTab) => {
@@ -118,7 +111,7 @@ export function App() {
         }
       } catch (err) {
         setDatasetError(
-          err instanceof Error ? err.message : 'Unable to fetch gpr_dataset from FastAPI.'
+          err instanceof Error ? err.message : 'Unable to reach scanning service.'
         );
       } finally {
         setIsLoadingDataset(false);
@@ -128,11 +121,13 @@ export function App() {
   );
 
   const handleCheckHealth = useCallback(async () => {
-    setHealth((prev) => ({ ...prev, state: 'checking', message: 'Checking FastAPI server...' }));
+    setHealth((prev) => ({ ...prev, state: 'checking', message: 'Checking backend...' }));
     const res = await checkFastApiHealth(settings.backendUrl);
     setHealth(res);
     if (res.state === 'connected') {
       await loadDatasetFromBackend(true);
+    } else {
+      setDatasetError(res.message);
     }
   }, [settings.backendUrl, loadDatasetFromBackend]);
 
@@ -190,11 +185,7 @@ export function App() {
     [settings.dielectricConstant, settings.timeWindowNs, settings.scanLengthM]
   );
 
-  const handleUpdateActiveScanParams = useCallback((patch: Partial<UploadedScan>) => {
-    setActiveScan((prev) => (prev ? { ...prev, ...patch } : prev));
-  }, []);
-
-  const handleRunInference = useCallback(async () => {
+  const handleStartAnalysis = useCallback(async () => {
     if (!activeScan) return;
     if (activeScan.isDatasetAsset && activeScan.datasetScanId) {
       await handleProcessDatasetScan(activeScan.datasetScanId);
@@ -210,15 +201,17 @@ export function App() {
         modelLoaded: result.source === 'fastapi_yolo',
         message:
           result.source === 'fastapi_yolo'
-            ? 'FastAPI YOLO inference responded.'
-            : 'FastAPI baseline signal detector responded.',
+            ? 'YOLO model prediction completed.'
+            : 'Signal analysis completed.',
       }));
     }
     setIsRunningInference(false);
   }, [activeScan, settings, handleProcessDatasetScan]);
 
+  const isBusy = isRunningInference || isProcessingScan;
+
   return (
-    <div className="flex min-h-screen bg-navy-950 text-slate-100">
+    <div className="flex min-h-screen bg-slate-50 text-navy-900">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -240,93 +233,81 @@ export function App() {
         />
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-[1440px]">
-            {activeTab === 'dashboard' && (
-              <DashboardPage
-                settings={settings}
+          <div className="mx-auto max-w-[1280px]">
+            {activeTab === 'home' && (
+              <HomePage
+                health={health}
+                scanCount={datasetScans.length}
+                onNavigate={setActiveTab}
+              />
+            )}
+
+            {activeTab === 'scan' && (
+              <ScanUndergroundPage
                 health={health}
                 activeScan={activeScan}
-                latestInference={latestInference}
-                samplePreviewUrl={dashboardSampleUrl}
-                datasetSummary={datasetSummary}
                 datasetScans={datasetScans}
                 isLoadingDataset={isLoadingDataset}
                 datasetError={datasetError}
-                onRefreshDataset={() => void handleCheckHealth()}
+                isBusy={isBusy}
+                latestInference={latestInference}
+                onUploadFile={handleUploadFile}
+                onSelectDatasetScan={(id) => void handleSelectDatasetScan(id)}
+                onStartAnalysis={handleStartAnalysis}
+                onNavigate={setActiveTab}
+              />
+            )}
+
+            {activeTab === 'gallery' && (
+              <ScanGalleryPage
+                backendUrl={settings.backendUrl}
+                health={health}
+                datasetScans={datasetScans}
+                isLoadingDataset={isLoadingDataset}
+                onSelectDatasetScan={(id, tab) => void handleSelectDatasetScan(id, tab)}
+              />
+            )}
+
+            {activeTab === 'find-pipes' && (
+              <FindPipesPage
+                health={health}
+                activeScan={activeScan}
+                latestInference={latestInference}
+                isBusy={isBusy}
+                onStartAnalysis={handleStartAnalysis}
+                onNavigate={setActiveTab}
+              />
+            )}
+
+            {activeTab === 'underground-view' && (
+              <UndergroundViewPage
+                datasetScans={datasetScans}
+                activeScan={activeScan}
+                latestInference={latestInference}
                 onSelectDatasetScan={(id, tab) => void handleSelectDatasetScan(id, tab)}
                 onNavigate={setActiveTab}
               />
             )}
 
-            {activeTab === 'scanner' && (
-              <ScannerPage
-                settings={settings}
-                health={health}
+            {activeTab === 'my-results' && (
+              <MyResultsPage
                 activeScan={activeScan}
-                selectedDatasetMeta={selectedDatasetMeta}
-                datasetScans={datasetScans}
-                isLoadingDataset={isLoadingDataset}
-                isProcessingScan={isProcessingScan}
                 latestInference={latestInference}
-                isRunningInference={isRunningInference}
-                onUploadFile={handleUploadFile}
-                onUpdateActiveScanParams={handleUpdateActiveScanParams}
-                onSelectDatasetScan={(id) => void handleSelectDatasetScan(id)}
-                onProcessDatasetScan={handleProcessDatasetScan}
-                onRunInference={handleRunInference}
                 onNavigate={setActiveTab}
               />
             )}
 
-            {activeTab === 'ai-detection' && (
-              <AiDetectionPage
-                settings={settings}
-                health={health}
-                activeScan={activeScan}
-                latestInference={latestInference}
-                isRunningInference={isRunningInference || isProcessingScan}
-                onProcessCurrentScan={handleRunInference}
-                onNavigate={setActiveTab}
-              />
-            )}
-
-            {activeTab === 'mapping' && (
-              <MappingPage
-                settings={settings}
-                datasetScans={datasetScans}
-                selectedScanId={activeScan?.datasetScanId ?? null}
-                onSelectDatasetScan={(id) => void handleSelectDatasetScan(id, 'scanner')}
-              />
-            )}
-
-            {activeTab === 'dataset' && (
-              <DatasetManagerPage
-                settings={settings}
-                health={health}
-                datasetSummary={datasetSummary}
-                datasetScans={datasetScans}
-                isLoadingDataset={isLoadingDataset}
-              />
-            )}
-
-            {activeTab === 'reports' && (
-              <ReportsPage
-                settings={settings}
-                activeScan={activeScan}
-                selectedDatasetMeta={selectedDatasetMeta}
-                latestInference={latestInference}
-              />
-            )}
-
-            {activeTab === 'settings' && (
-              <SettingsPage
+            {activeTab === 'developer-info' && (
+              <DeveloperInfoPage
                 settings={settings}
                 onChangeSettings={(patch) =>
                   setSettings((prev) => ({ ...prev, ...patch }))
                 }
-                onResetSettings={() => setSettings(DEFAULT_PLATFORM_SETTINGS)}
                 health={health}
                 onCheckHealth={() => void handleCheckHealth()}
+                datasetSummary={datasetSummary}
+                datasetScans={datasetScans}
+                latestInference={latestInference}
               />
             )}
           </div>

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Menu, RefreshCw, Server, UploadCloud } from 'lucide-react';
+import { Menu, Radar, RefreshCw } from 'lucide-react';
 import type { BackendHealthStatus, NavTab, UploadedScan } from '../types/gpr';
+import { formatFriendlyScanName } from '../utils/friendlyNames';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -12,34 +13,33 @@ interface TopBarProps {
 }
 
 const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
-  dashboard: {
-    title: 'GPR Utility Detection & Strike Prevention',
-    subtitle:
-      'Real-Time ML-Based GPR System for Underground Utility Detection & Mapping in Indian Cities',
+  home: {
+    title: 'SubSurface AI',
+    subtitle: "Know What's Beneath the Ground.",
   },
-  scanner: {
-    title: 'GPR B-Scan Scanner',
-    subtitle: 'Upload radargrams, calibrate soil dielectric velocity & prepare YOLO inference',
+  scan: {
+    title: 'Scan Underground',
+    subtitle: 'Choose a ground scan image and check for possible underground pipes',
   },
-  'ai-detection': {
-    title: 'AI Hyperbola Detection',
-    subtitle: 'YOLOv8/YOLO bounding boxes, class confidence & depth estimation',
+  gallery: {
+    title: 'Scan Gallery',
+    subtitle: 'Browse available underground radar scans',
   },
-  mapping: {
-    title: 'Underground Utility Mapping',
-    subtitle: 'Subsurface plan-view corridor layout, transect lines & depth profiling',
+  'find-pipes': {
+    title: 'Find Underground Pipes',
+    subtitle: 'Understand how SubSurface AI checks radar scans for buried objects',
   },
-  dataset: {
-    title: 'Dataset Manager',
-    subtitle: 'Manage GPR B-scan training splits & YOLO annotation schemas',
+  'underground-view': {
+    title: 'Underground View',
+    subtitle: 'View verified underground target findings from your active scan',
   },
-  reports: {
-    title: 'Engineering Scan Reports',
-    subtitle: 'Generate printable & exportable subsurface utility inspection reports',
+  'my-results': {
+    title: 'My Results',
+    subtitle: 'Plain-language summary of your underground scan analysis',
   },
-  settings: {
-    title: 'System & FastAPI Settings',
-    subtitle: 'Configure Python FastAPI server, Colab YOLO weights & GPR physics parameters',
+  'developer-info': {
+    title: 'Developer Information',
+    subtitle: 'Technical status: YOLO model, dataset, API endpoints, and annotation tools',
   },
 };
 
@@ -54,37 +54,36 @@ export const TopBar: React.FC<TopBarProps> = ({
   const meta = TAB_TITLES[activeTab];
 
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-cyan-500/15 bg-navy-950/85 backdrop-blur-md">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3 min-w-0">
+    <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onOpenMobileNav}
-            className="rounded-lg border border-slate-700/70 bg-navy-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 lg:hidden"
+            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 hover:text-navy-900 lg:hidden"
             aria-label="Open navigation menu"
           >
             <Menu className="h-5 w-5" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold text-white sm:text-lg">{meta.title}</h1>
-            <p className="hidden truncate text-xs text-slate-400 sm:block">{meta.subtitle}</p>
+            <h1 className="truncate text-base font-bold text-navy-900 sm:text-lg">
+              {meta.title}
+            </h1>
+            <p className="hidden truncate text-xs text-slate-500 sm:block">{meta.subtitle}</p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {activeScan && (
             <button
               type="button"
-              onClick={() => onNavigate('scanner')}
-              className="hidden items-center gap-2 rounded-lg border border-cyan-500/30 bg-navy-900 px-3 py-1.5 text-xs text-slate-200 hover:border-cyan-400/60 md:inline-flex"
+              onClick={() => onNavigate('scan')}
+              className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-navy-800 hover:border-teal-300 hover:bg-teal-50/50 md:inline-flex"
             >
-              <UploadCloud className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="max-w-[170px] truncate font-mono">{activeScan.name}</span>
-              {activeScan.isSampleAsset && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                  SAMPLE
-                </span>
-              )}
+              <Radar className="h-3.5 w-3.5 text-teal-600" />
+              <span className="max-w-[170px] truncate">
+                {formatFriendlyScanName(activeScan.datasetScanId ?? activeScan.name)}
+              </span>
             </button>
           )}
 
@@ -93,18 +92,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onCheckHealth}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
               health.state === 'connected'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : 'border-slate-700/80 bg-navy-900 text-slate-300 hover:border-cyan-500/40'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100/70'
             }`}
-            title="Test Python FastAPI backend connection"
+            title="Check scanning service connection"
           >
-            <Server className="h-3.5 w-3.5" />
-            <span className="font-mono">
+            <span>
               {health.state === 'checking'
                 ? 'Checking...'
                 : health.state === 'connected'
-                ? `FastAPI (${health.latencyMs ?? 0}ms)`
-                : 'Backend: Offline'}
+                ? 'Service Ready'
+                : 'Service Offline'}
             </span>
             <RefreshCw
               className={`h-3 w-3 ${health.state === 'checking' ? 'animate-spin' : ''}`}

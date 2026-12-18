@@ -23,12 +23,12 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   latestInference,
 }) => {
   const [projectTitle, setProjectTitle] = useState(
-    'Subsurface Utility GPR Inspection & Strike Prevention Report'
+    'GPR Underground Utility Detection — Analysis Report'
   );
-  const [siteLocation, setSiteLocation] = useState('gpr_dataset Controlled Simulation Corridor');
-  const [engineerName, setEngineerName] = useState('GPR Engineering Team');
+  const [siteLocation, setSiteLocation] = useState('gpr_dataset Simulation Scan');
+  const [engineerName, setEngineerName] = useState('Project Team');
   const [notes, setNotes] = useState(
-    'Generated from restored gpr_dataset metadata and signal processing output. Always validate underground utility positions before excavation.'
+    'Summary generated from verified dataset metadata and backend signal processing results.'
   );
 
   const isLiveYolo =
@@ -51,14 +51,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const exportJson = () => {
     const payload = {
       report_mode: isLiveYolo
-        ? 'live_yolo_model'
+        ? 'yolo_model'
         : isBaseline
         ? 'baseline_signal_processing'
         : 'metadata_only',
       generated_at: new Date().toISOString(),
       project_title: projectTitle,
       site_location: siteLocation,
-      engineer: engineerName,
+      prepared_by: engineerName,
       scan_name: activeScan?.name ?? selectedDatasetMeta?.filename ?? 'None selected',
       dataset_metadata: selectedDatasetMeta ?? null,
       calibration: {
@@ -116,46 +116,40 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   return (
     <div className="space-y-6">
       <div className="no-print space-y-4">
-        {!isLiveYolo && (
-          <SampleNoticeBanner
-            variant="info"
-            title={
-              isBaseline
-                ? 'Report Built from Real Dataset Scan & Baseline Signal Processing'
-                : 'Select and Process a Scan to Populate Detection Regions'
-            }
-            description="All scan parameters shown come directly from gpr_dataset/metadata.csv and FastAPI signal analysis. ML confidence values remain N/A until trained YOLO weights are loaded."
-          />
-        )}
+        <SampleNoticeBanner
+          variant="info"
+          title="Actual Analysis Report Summary"
+          description="Only verified metadata, signal statistics, and genuine backend detection outputs are included below. No values are fabricated."
+        />
 
         <div className="panel-surface rounded-xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-cyan-400" />
-              <h2 className="text-sm font-semibold text-white">Report Configuration & Export</h2>
+              <FileText className="h-4 w-4 text-teal-600" />
+              <h2 className="text-sm font-semibold text-navy-900">Report Details & Export</h2>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={exportCsv}
                 disabled={reportDetections.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/50 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-navy-800 hover:bg-slate-50 disabled:opacity-40"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-cyan-400" />
+                <FileSpreadsheet className="h-3.5 w-3.5 text-teal-600" />
                 Export CSV
               </button>
               <button
                 type="button"
                 onClick={exportJson}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-navy-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-navy-800 hover:bg-slate-50"
               >
-                <Download className="h-3.5 w-3.5 text-cyan-400" />
+                <Download className="h-3.5 w-3.5 text-teal-600" />
                 Export JSON
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-navy-950 hover:bg-cyan-400"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
               >
                 <Printer className="h-3.5 w-3.5" />
                 Print / Save PDF
@@ -165,56 +159,56 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
             <label className="block text-xs">
-              <span className="text-slate-400">Project Title</span>
+              <span className="font-medium text-slate-600">Report Title</span>
               <input
                 type="text"
                 value={projectTitle}
                 onChange={(e) => setProjectTitle(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-navy-900 focus:border-teal-500 focus:outline-none"
               />
             </label>
             <label className="block text-xs">
-              <span className="text-slate-400">Site / Corridor</span>
+              <span className="font-medium text-slate-600">Site / Source</span>
               <input
                 type="text"
                 value={siteLocation}
                 onChange={(e) => setSiteLocation(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-navy-900 focus:border-teal-500 focus:outline-none"
               />
             </label>
             <label className="block text-xs">
-              <span className="text-slate-400">Prepared By</span>
+              <span className="font-medium text-slate-600">Prepared By</span>
               <input
                 type="text"
                 value={engineerName}
                 onChange={(e) => setEngineerName(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-navy-900 focus:border-teal-500 focus:outline-none"
               />
             </label>
           </div>
 
           <label className="mt-3 block text-xs">
-            <span className="text-slate-400">Engineering Notes</span>
+            <span className="font-medium text-slate-600">Notes</span>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-navy-950 px-3 py-2 text-slate-100 focus:border-cyan-400 focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-navy-900 focus:border-teal-500 focus:outline-none"
             />
           </label>
         </div>
       </div>
 
-      {/* Rendered Report */}
+      {/* Printable Report Sheet */}
       <div className="panel-surface print-only-light rounded-xl p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-cyan-500/20 pb-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
           <div>
-            <div className="font-mono text-[11px] uppercase tracking-widest text-cyan-400">
-              SubSurfaceAI — GPR Inspection Report
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-teal-700">
+              GPR Underground Utility Detection System
             </div>
-            <h2 className="mt-1 text-xl font-bold text-white">{projectTitle}</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Site: {siteLocation} · Prepared By: {engineerName} · Date:{' '}
+            <h2 className="mt-1 text-xl font-bold text-navy-900">{projectTitle}</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Source: {siteLocation} · Prepared By: {engineerName} · Date:{' '}
               {new Date().toLocaleDateString()}
             </p>
           </div>
@@ -223,22 +217,22 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           />
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-4 rounded-xl border border-slate-800 bg-navy-950/70 p-4 font-mono text-xs sm:grid-cols-4">
+        <div className="mt-5 grid grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs sm:grid-cols-4">
           <div>
-            <div className="text-[10px] text-slate-500">ACTIVE SCAN</div>
-            <div className="mt-1 truncate text-slate-200">
-              {activeScan?.name ?? 'No scan selected'}
+            <div className="text-[10px] text-slate-500">SCAN FILE</div>
+            <div className="mt-1 truncate font-semibold text-navy-900">
+              {activeScan?.name ?? 'None selected'}
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-500">PERMITTIVITY / VELOCITY</div>
-            <div className="mt-1 text-cyan-300">
+            <div className="text-[10px] text-slate-500">WAVE VELOCITY</div>
+            <div className="mt-1 font-semibold text-teal-700">
               εᵣ={effectiveEps.toFixed(1)} ({velocity.toFixed(3)} m/ns)
             </div>
           </div>
           <div>
-            <div className="text-[10px] text-slate-500">METADATA PIPE DEPTH</div>
-            <div className="mt-1 text-slate-200">
+            <div className="text-[10px] text-slate-500">PIPE DEPTH (METADATA)</div>
+            <div className="mt-1 text-navy-900">
               {selectedDatasetMeta
                 ? `${selectedDatasetMeta.depth_center_m.toFixed(3)} m (top ${selectedDatasetMeta.top_depth_m.toFixed(3)} m)`
                 : 'Custom upload'}
@@ -246,51 +240,78 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           </div>
           <div>
             <div className="text-[10px] text-slate-500">WORKFLOW</div>
-            <div className="mt-1 text-slate-200">
-              {isLiveYolo ? 'YOLO Model' : isBaseline ? 'Baseline Signal Energy' : 'Metadata Only'}
+            <div className="mt-1 text-navy-900">
+              {isLiveYolo ? 'YOLO Model' : isBaseline ? 'Baseline Signal Processing' : 'Metadata Only'}
             </div>
           </div>
         </div>
 
+        {latestInference?.signalStats && (
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-4 font-mono text-xs sm:grid-cols-4">
+            <div>
+              <span className="text-slate-500">Matrix:</span>{' '}
+              <span className="font-semibold text-navy-900">
+                {latestInference.signalStats.samples} × {latestInference.signalStats.traces}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500">Data Source:</span>{' '}
+              <span className="font-semibold text-navy-900">{latestInference.dataSource}</span>
+            </div>
+            <div>
+              <span className="text-slate-500">Raw RMS:</span>{' '}
+              <span className="font-semibold text-navy-900">
+                {latestInference.signalStats.raw_rms.toFixed(2)}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500">BG-Removed RMS:</span>{' '}
+              <span className="font-semibold text-teal-700">
+                {latestInference.signalStats.bg_removed_rms.toFixed(2)}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="mt-6">
-          <h3 className="text-sm font-semibold text-white">
-            Detected Reflection Regions ({reportDetections.length})
+          <h3 className="text-sm font-semibold text-navy-900">
+            Analysis & Detection Summary ({reportDetections.length})
           </h3>
           {reportDetections.length === 0 ? (
-            <p className="mt-2 text-xs text-slate-400">
-              No processed detection regions for the current scan yet. Process a scan in the GPR
-              Scanner tab to include anomaly regions and signal stats.
+            <p className="mt-2 text-xs text-slate-500">
+              No processed detection regions for the active scan yet. Process a scan in the GPR
+              Scanner page to populate this section.
             </p>
           ) : (
-            <div className="mt-3 overflow-x-auto rounded-lg border border-slate-800">
+            <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-left text-xs">
-                <thead className="bg-navy-950 font-mono text-[11px] uppercase text-slate-400">
+                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-4 py-2.5">Region</th>
                     <th className="px-4 py-2.5">Label</th>
                     <th className="px-4 py-2.5">TWTT</th>
                     <th className="px-4 py-2.5">Est. Depth</th>
-                    <th className="px-4 py-2.5">Signal / Confidence</th>
+                    <th className="px-4 py-2.5">Score / Confidence</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/80">
+                <tbody className="divide-y divide-slate-100">
                   {reportDetections.map((det, idx) => (
                     <tr key={det.id}>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">#{idx + 1}</td>
-                      <td className="px-4 py-2.5 font-medium text-white">
+                      <td className="px-4 py-2.5 font-mono text-slate-600">#{idx + 1}</td>
+                      <td className="px-4 py-2.5 font-medium text-navy-900">
                         {det.source === 'baseline_signal_processing'
                           ? det.label
                           : UTILITY_CATEGORIES[det.category].name}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">
+                      <td className="px-4 py-2.5 font-mono text-slate-700">
                         {det.twoWayTravelTimeNs} ns
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-cyan-300">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-teal-700">
                         {formatDepth(det.estimatedDepthM, settings.depthUnit)}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">
+                      <td className="px-4 py-2.5 font-mono text-slate-700">
                         {det.confidence !== null
-                          ? `${(det.confidence * 100).toFixed(1)}% conf`
+                          ? `${(det.confidence * 100).toFixed(1)}%`
                           : det.signalEnergyZscore !== undefined
                           ? `${det.signalEnergyZscore}σ (Baseline)`
                           : 'N/A'}
@@ -303,8 +324,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           )}
         </div>
 
-        <div className="mt-6 rounded-xl border border-slate-800 bg-navy-950/60 p-4 text-xs leading-relaxed text-slate-300">
-          <div className="font-semibold text-white">Engineering Notes</div>
+        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-600">
+          <div className="font-semibold text-navy-900">Summary Notes</div>
           <p className="mt-1">{notes}</p>
         </div>
       </div>
